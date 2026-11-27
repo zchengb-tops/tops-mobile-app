@@ -4,78 +4,20 @@ import UIKit
 
 struct DiscoveryView: View {
     @Environment(AppStore.self) private var store
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     var body: some View {
         @Bindable var store = store
+        let channels = store.enabledChannels
         Group {
-            if store.enabledChannels.isEmpty {
+            if channels.isEmpty {
                 ContentUnavailableView("开始你的每日阅读", systemImage: "square.stack.3d.up", description: Text("到「订阅」选择感兴趣的频道"))
             } else {
-                ChannelPager(channels: store.enabledChannels, selection: $store.selectedChannel)
+                ChannelPager(channels: channels, selection: $store.selectedChannel)
             }
         }
         .toolbar(.hidden, for: .navigationBar)
         .safeAreaInset(edge: .top, spacing: 0) {
-            HStack(spacing: 0) {
-            ScrollViewReader { proxy in
-                ScrollView(.horizontal) {
-                    HStack(spacing: 4) {
-                        ForEach(store.enabledChannels) { channel in
-                            Button { store.selectedChannel = channel.id } label: {
-                                HStack(spacing: 6) {
-                                    ChannelIcon(channel: channel).frame(width: 20, height: 20)
-                                    Text(channel.title).channelText(14, weight: store.current?.id == channel.id ? .medium : .regular)
-                                        .lineLimit(1).fixedSize(horizontal: true, vertical: false)
-                                }.padding(.horizontal, 12).frame(minHeight: 44).contentShape(Capsule())
-                                    .foregroundStyle(store.current?.id == channel.id ? Color.white : Color.primary)
-                            }.buttonStyle(.plain).id(channel.id)
-                                .anchorPreference(key: ChannelBoundsPreference.self, value: .bounds) { [channel.id: $0] }
-                                .accessibilityIdentifier("tab-\(channel.id)")
-                                .accessibilityAddTraits(store.current?.id == channel.id ? .isSelected : [])
-                        }
-                    }.padding(.horizontal, 4)
-                        .backgroundPreferenceValue(ChannelBoundsPreference.self) { bounds in
-                            GeometryReader { geometry in
-                                if let anchor = bounds[store.current?.id ?? ""] {
-                                    let frame = geometry[anchor]
-                                    // Animate one persistent plate, not the labels or the entire scrolling rail.
-                                    Capsule().fill(Color.infoHubSelection)
-                                        .padding(.horizontal, 4).padding(.vertical, 3)
-                                        .frame(width: frame.width, height: frame.height)
-                                        .position(x: frame.midX, y: frame.midY)
-                                        .animation(reduceMotion ? nil : .spring(response: 0.3, dampingFraction: 1), value: store.selectedChannel)
-                                }
-                            }.allowsHitTesting(false).accessibilityHidden(true)
-                        }
-                }.scrollIndicators(.hidden)
-                    .onChange(of: store.selectedChannel) { _, id in
-                        // The native nil anchor scrolls only enough to reveal an offscreen selection.
-                        withAnimation(reduceMotion ? nil : .spring(response: 0.3, dampingFraction: 1)) { proxy.scrollTo(id) }
-                    }
-                    .onAppear { proxy.scrollTo(store.selectedChannel) }
-            }
-                Menu {
-                    Picker("选择频道", selection: $store.selectedChannel) {
-                        ForEach(store.enabledChannels) { channel in
-                            Label {
-                                Text(channel.title)
-                            } icon: {
-                                if let image = ChannelIcon.menuImage(for: channel) {
-                                    Image(uiImage: image).accessibilityHidden(true)
-                                }
-                            }.tag(channel.id)
-                        }
-                    }.pickerStyle(.inline)
-                } label: { Image(systemName: "ellipsis").frame(width: 44, height: 44).contentShape(Rectangle()) }
-                    .accessibilityLabel("选择频道")
-                    .accessibilityIdentifier("channel-menu")
-          }.padding(4)
-              .frame(minHeight: 52)
-              // Preserve the compact navigation cap if this view is hosted outside the app root.
-              .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
-              .glassSurface(in: Capsule())
-              .padding(.horizontal, 16).padding(.top, 4).padding(.bottom, 8)
-              .zIndex(1)
+            ChannelRail(channels: channels, selection: $store.selectedChannel)
         }
         // Apply to the whole inset/page host, not just an individual page.
         .ignoresSafeArea(.container, edges: .bottom)
@@ -83,6 +25,98 @@ struct DiscoveryView: View {
         .navigationDestination(for: NewsItem.self) { item in
             if let url = item.url { ReaderView(url: url, title: item.title) }
         }
+    }
+}
+
+private struct ChannelRail: View {
+    let channels: [Channel]
+    @Binding var selection: String
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private var selectionAnimation: Animation? {
+        reduceMotion ? nil : .spring(response: 0.3, dampingFraction: 1)
+    }
+
+    var body: some View {
+        let selectedID = channels.first { $0.id == selection }?.id ?? channels.first?.id
+        HStack(spacing: 0) {
+            ScrollViewReader { proxy in
+                ScrollView(.horizontal) {
+                    HStack(spacing: 4) {
+                        ForEach(channels) { channel in
+                            let id = channel.id
+                            let isSelected = id == selectedID
+                            Button { selection = id } label: {
+                                HStack(spacing: 6) {
+                                    ChannelIcon(channel: channel).frame(width: 20, height: 20)
+                                    Text(channel.title).channelText(14)
+                                        .lineLimit(1).fixedSize(horizontal: true, vertical: false)
+                                }
+                                .padding(.horizontal, 12).frame(minHeight: 44).contentShape(Capsule())
+                                .foregroundStyle(isSelected ? Color.white : Color.primary)
+                            }
+                            .buttonStyle(.plain).id(id)
+                            .anchorPreference(key: ChannelBoundsPreference.self, value: .bounds) { [id: $0] }
+                            .accessibilityIdentifier("tab-\(id)")
+                            .accessibilityAddTraits(isSelected ? .isSelected : [])
+                        }
+                    }
+                    .padding(.horizontal, 4)
+                    .backgroundPreferenceValue(ChannelBoundsPreference.self) { bounds in
+                        GeometryReader { geometry in
+                            if let selectedID, let anchor = bounds[selectedID] {
+                                let frame = geometry[anchor]
+                                Capsule().fill(Color.infoHubSelection)
+                                    .padding(.horizontal, 4).padding(.vertical, 3)
+                                    .frame(width: frame.width, height: frame.height)
+                                    .position(x: frame.midX, y: frame.midY)
+                                    .animation(selectionAnimation, value: selectedID)
+                            }
+                        }
+                        .allowsHitTesting(false).accessibilityHidden(true)
+                    }
+                }
+                .scrollIndicators(.hidden)
+                .accessibilityIdentifier("channel-rail-scroll")
+                .backgroundPreferenceValue(ChannelBoundsPreference.self) { bounds in
+                    GeometryReader { viewport in
+                        Color.clear.onChange(of: selectedID) { _, id in
+                            guard let id, let anchor = bounds[id] else { return }
+                            let frame = viewport[anchor]
+                            // A visible button only needs the plate animation.
+                            guard frame.minX < -0.5 || frame.maxX > viewport.size.width + 0.5 else { return }
+                            withAnimation(selectionAnimation) { proxy.scrollTo(id) }
+                        }
+                    }
+                    .allowsHitTesting(false).accessibilityHidden(true)
+                }
+                .onAppear {
+                    if let selectedID { proxy.scrollTo(selectedID) }
+                }
+            }
+            Menu {
+                Picker("选择频道", selection: $selection) {
+                    ForEach(channels) { channel in
+                        Label {
+                            Text(channel.title)
+                        } icon: {
+                            if let image = ChannelIcon.menuImage(for: channel) {
+                                Image(uiImage: image).accessibilityHidden(true)
+                            }
+                        }.tag(channel.id)
+                    }
+                }.pickerStyle(.inline)
+            } label: { Image(systemName: "ellipsis").frame(width: 44, height: 44).contentShape(Rectangle()) }
+                .accessibilityLabel("选择频道")
+                .accessibilityIdentifier("channel-menu")
+        }
+        .padding(4)
+        .frame(minHeight: 52)
+        // Preserve the compact navigation cap if this view is hosted outside the app root.
+        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+        .glassSurface(in: Capsule())
+        .padding(.horizontal, 16).padding(.top, 4).padding(.bottom, 8)
+        .zIndex(1)
     }
 }
 
@@ -97,6 +131,7 @@ struct ChannelPager: View {
     let channels: [Channel]
     @Binding private var selection: String
     @State private var position: String?
+    @State private var isScrolling = false
     init(channels: [Channel], selection: Binding<String>) {
         self.channels = channels; _selection = selection
         _position = State(initialValue: selection.wrappedValue)
@@ -105,7 +140,7 @@ struct ChannelPager: View {
         GeometryReader { geometry in
             if geometry.size.width > 0 && geometry.size.height > 0 {
               ScrollViewReader { proxy in
-                ScrollView(.horizontal) {
+                let pager = ScrollView(.horizontal) {
                     // Keep each channel's vertical scroll view alive when paging away and back.
                     HStack(spacing: 0) {
                         ForEach(channels) { channel in
@@ -123,6 +158,14 @@ struct ChannelPager: View {
                 .ignoresSafeArea(.container, edges: .bottom)
                 // scrollPosition tracks subsequent changes; explicitly restore the initial page after layout.
                 .onAppear { proxy.scrollTo(selection, anchor: .leading) }
+                if #available(iOS 18.0, *) {
+                    pager.onScrollPhaseChange { _, phase in
+                        isScrolling = phase.isScrolling
+                        if phase == .idle { publishSelection(position) }
+                    }
+                } else {
+                    pager
+                }
               }
             }
         }
@@ -130,8 +173,13 @@ struct ChannelPager: View {
             if position != id { position = id }
         }
         .onChange(of: position) { _, id in
-            if let id, id != selection, channels.contains(where: { $0.id == id }) { selection = id }
+            if !isScrolling { publishSelection(id) }
         }
+    }
+
+    private func publishSelection(_ id: String?) {
+        // Committing while the page is moving also starts the rail animation and updates preferences.
+        if let id, id != selection, channels.contains(where: { $0.id == id }) { selection = id }
     }
 }
 
@@ -246,7 +294,8 @@ struct ChannelFeed: View {
                         .frame(maxWidth: .infinity, alignment: .trailing).padding(.top, 4)
                 }.frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 20).padding(.top, 16)
             }
-            let items = store.items(for: channel).filter { channel.code != "arena" || $0.properties["section"].text == arenaSection }
+            let feedItems = store.items(for: channel)
+            let items = channel.code == "arena" ? feedItems.filter { $0.properties["section"].text == arenaSection } : feedItems
             if items.isEmpty {
                 if store.loading { ProgressView("正在汇集最新资讯…").frame(maxWidth: .infinity, minHeight: 300) }
                 else { ContentUnavailableView("暂无资讯", systemImage: "newspaper", description: Text("下拉刷新，或选择其他频道")) }
@@ -265,8 +314,11 @@ struct ChannelFeed: View {
                     TiobeRow(item: nil).padding(.horizontal, 20).padding(.vertical, 12)
                     Divider().padding(.horizontal, 20)
                 }
+                let isRSS = channel.isRSS
+                let showsDividers = !isRSS && ["zhihu", "sspai", "nnGroup", "tiobe", "arena"].contains(channel.code)
+                let lastItemID = items.last?.id
                 ForEach(items) { item in
-                    if channel.isRSS {
+                    if isRSS {
                         feedRow(item, showsTime: rssShowsTime, viewportWidth: viewportSize.width)
                             .onGeometryChange(for: Bool.self) { geometry in
                                 let frame = geometry.frame(in: .named("feed-scroll-\(channel.id)"))
@@ -278,7 +330,7 @@ struct ChannelFeed: View {
                     } else {
                         feedRow(item, showsTime: rssShowsTime, viewportWidth: viewportSize.width)
                     }
-                    if !channel.isRSS, ["zhihu", "sspai", "nnGroup", "tiobe", "arena"].contains(channel.code), item.id != items.last?.id {
+                    if showsDividers, item.id != lastItemID {
                         Divider().opacity(0.45).padding(.horizontal, 20)
                     }
                 }

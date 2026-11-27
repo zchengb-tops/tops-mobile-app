@@ -9,11 +9,10 @@ struct SubscriptionsView: View {
     private let horizontalInset: CGFloat = 24
 
     var body: some View {
-        @Bindable var store = store
         ScrollViewReader { proxy in
         List {
             Section {
-                ForEach($store.channels.filter { $0.wrappedValue.visibleInMobile }) { $channel in
+                ForEach(store.channels.filter(\.visibleInMobile)) { channel in
                     HStack(spacing: 12) {
                         ChannelIcon(channel: channel).frame(width: 24, height: 24)
                         VStack(alignment: .leading, spacing: 4) {
@@ -23,15 +22,17 @@ struct SubscriptionsView: View {
                             }
                             Text(channel.supported ? channel.detail.nilIfEmpty ?? channel.title : "此频道暂未开放 Mobile 版本").channelText(12).foregroundStyle(.secondary).lineLimit(1)
                         }.frame(maxWidth: .infinity, alignment: .leading)
-                        Toggle("订阅 \(channel.title)", isOn: $channel.enabled).labelsHidden().disabled(!channel.supported)
-                            .onChange(of: channel.enabled) { _, _ in store.channelsChanged() }
+                        Toggle("订阅 \(channel.title)", isOn: Binding(
+                            get: { channel.enabled },
+                            set: { store.setChannelEnabled($0, id: channel.id) }
+                        )).labelsHidden().disabled(!channel.supported)
                     }.padding(.vertical, 6)
                         .listRowInsets(EdgeInsets(top: 12, leading: horizontalInset, bottom: 12, trailing: horizontalInset))
                         .listRowBackground(Color.clear)
                         .swipeActions {
                             if channel.isRSS {
                                 Button("删除", role: .destructive) {
-                                    store.channels.removeAll { $0.id == channel.id }; store.channelsChanged()
+                                    store.removeRSS(id: channel.id)
                                 }
                                 Button("编辑") { editing = channel }.tint(.blue)
                             }

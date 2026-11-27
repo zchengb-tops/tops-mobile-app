@@ -38,7 +38,13 @@ enum JSON: Codable, Equatable, Sendable {
     }
     var flag: Bool { if case .bool(let v) = self { return v }; return false }
     var number: Double { Double(text) ?? 0 }
-    func first(_ keys: String...) -> String { keys.map { self[$0].text }.first { !$0.isEmpty } ?? "" }
+    func first(_ keys: String...) -> String {
+        for key in keys {
+            let value = self[key].text
+            if !value.isEmpty { return value }
+        }
+        return ""
+    }
 }
 
 struct Channel: Identifiable, Codable, Equatable {
@@ -149,7 +155,14 @@ struct AnalysisChart: Identifiable {
 struct NewsItem: Identifiable, Hashable {
     let raw: JSON
     let index: Int
-    var id: String { raw.first("shortLink", "url", "link") + "-\(index)" }
+    let id: String
+
+    init(raw: JSON, index: Int) {
+        self.raw = raw
+        self.index = index
+        id = raw.first("shortLink", "url", "link") + "-\(index)"
+    }
+
     var title: String { raw.first("title", "name") }
     var properties: JSON { raw["properties"] }
     var url: URL? { webURL(raw.first("originLink", "url", "link")) }

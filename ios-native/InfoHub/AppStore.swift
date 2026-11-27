@@ -143,6 +143,17 @@ enum FeedDensity: String, CaseIterable, Identifiable {
             }
         }
     }
+    func setChannelEnabled(_ enabled: Bool, id: String) {
+        guard let index = channels.firstIndex(where: { $0.id == id }),
+              channels[index].supported, channels[index].enabled != enabled else { return }
+        channels[index].enabled = enabled
+        channelsChanged()
+    }
+    func removeRSS(id: String) {
+        guard let index = channels.firstIndex(where: { $0.id == id && $0.isRSS }) else { return }
+        channels.remove(at: index)
+        channelsChanged()
+    }
     func subscribeRSS(_ recommendation: JSON) async throws {
         guard let url = webURL(recommendation["rssUrl"].text), !recommendation["title"].text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             throw APIError.message("推荐来源的名称或订阅地址无效")

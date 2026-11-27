@@ -653,6 +653,40 @@ final class NavigationTests: XCTestCase {
             app.terminate()
         }
     }
+    func testRemovingRSSSubscriptionKeepsOtherChannels() {
+        let app = launchRSSFixture()
+        app.buttons["rss-recommendations-entry"].tap()
+        for (id, title) in [("fixture-one", "测试来源一"), ("fixture-two", "测试来源二")] {
+            let subscribe = app.buttons["rss-subscribe-\(id)"]
+            waitUntilHittable(subscribe)
+            subscribe.tap()
+            waitForRSSSubscription(subscribe, title: title)
+        }
+        app.buttons["rss-recommendations-close"].tap()
+
+        let remaining = app.switches.matching(identifier: "订阅 测试来源一").firstMatch
+        let removed = app.switches.matching(identifier: "订阅 测试来源二")
+        waitUntilHittable(removed.firstMatch)
+        let originalCount = removed.count
+        removed.firstMatch.swipeLeft()
+        let delete = app.buttons["删除"].firstMatch
+        waitUntilHittable(delete)
+        delete.tap()
+
+        waitUntilHittable(remaining)
+        XCTAssertEqual(removed.count, originalCount - 1)
+        XCTAssertEqual(remaining.value as? String, "1")
+        remaining.tap()
+        XCTAssertEqual(remaining.value as? String, "0")
+
+        app.terminate()
+        app.launch()
+        waitUntilHittable(app.buttons["nav-1"])
+        app.buttons["nav-1"].tap()
+        waitUntilHittable(remaining)
+        XCTAssertEqual(removed.count, originalCount - 1)
+        XCTAssertEqual(remaining.value as? String, "0")
+    }
     func testRSSRecommendationFailureCanRetryWithoutOpeningEditor() {
         let app = launchRSSFixture(scenario: "subscribe-error")
         app.buttons["rss-recommendations-entry"].tap()
@@ -2316,13 +2350,23 @@ final class NavigationTests: XCTestCase {
             app.launchArguments = ["-native.appearance", appearance, "-native.selectedChannel", "sina", "-native.readingSize", "system", "-native.feedDensity", "standard"]
             app.launch()
             waitUntilHittable(app.buttons["tab-sina"])
-            let leading = app.buttons["tab-sina"].frame.minX
-            for channel in ["zhihu", "sspai", "zhihu", "sina", "sspai", "sina"] {
-                let tab = app.buttons["tab-\(channel)"]
+            let rail = app.scrollViews["channel-rail-scroll"]
+            XCTAssertTrue(rail.exists)
+            let viewport = rail.frame.insetBy(dx: -1, dy: -1)
+            let visibleTabs = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "tab-"))
+                .allElementsBoundByIndex.filter { !$0.frame.isEmpty && viewport.contains($0.frame) }
+            let tabs = Array(visibleTabs.prefix(3))
+            guard tabs.count >= 2 else { return XCTFail("The rail must show at least two complete tabs") }
+            let originalFrames = tabs.map(\.frame)
+            for tab in tabs + tabs.reversed() {
                 tab.tap()
                 XCTAssertTrue(tab.isSelected)
                 XCTAssertGreaterThanOrEqual(tab.frame.height, 44)
-                XCTAssertEqual(app.buttons["tab-sina"].frame.minX, leading, accuracy: 2, "Do not scroll the rail when the selected channel is already visible")
+                for (visibleTab, frame) in zip(tabs, originalFrames) {
+                    XCTAssertEqual(visibleTab.frame.minX, frame.minX, accuracy: 1, "Keep fully visible tabs in place")
+                    XCTAssertEqual(visibleTab.frame.width, frame.width, accuracy: 1, "Keep tab widths stable during selection")
+                }
+                let channel = tab.identifier.dropFirst("tab-".count)
                 XCTAssertEqual(app.scrollViews["feed-\(channel)"].frame.minX, 0, accuracy: 1, "Keep the selected page and indicator synchronized")
             }
             app.buttons["channel-menu"].tap()
