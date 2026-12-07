@@ -277,6 +277,34 @@ final class NavigationTests: XCTestCase {
         waitUntilHittable(app.buttons["使用邮箱登录"])
         app.terminate()
     }
+    func testApplePodcastsTabShowsChartAndPlaybackChoices() {
+        let app = XCUIApplication()
+        app.launchEnvironment["INFOHUB_UI_TEST_RSS"] = "success"
+        app.launchEnvironment["INFOHUB_UI_TEST_APPLE_PODCASTS"] = "1"
+        app.launchArguments = ["-native.selectedChannel", "applePodcasts", "-native.syncEnabled", "NO"]
+        app.launch()
+
+        let rail = app.scrollViews["channel-rail-scroll"]
+        waitUntilHittable(rail)
+        let podcastTab = app.buttons["tab-applePodcasts"]
+        let viewport = rail.frame.insetBy(dx: -1, dy: -1)
+        for _ in 0..<14 {
+            if podcastTab.isHittable && viewport.contains(podcastTab.frame) { break }
+            rail.swipeLeft()
+        }
+        XCTAssertTrue(podcastTab.isHittable)
+        podcastTab.tap()
+
+        let feed = app.scrollViews["feed-applePodcasts"]
+        waitUntilHittable(feed.staticTexts["测试播客单集"])
+        XCTAssertTrue(podcastTab.isSelected)
+        XCTAssertTrue(feed.staticTexts["中国区热门单集"].exists)
+        XCTAssertTrue(feed.buttons["播放"].exists)
+        XCTAssertTrue(feed.staticTexts["测试外部单集"].exists)
+        XCTAssertTrue(feed.descendants(matching: .any).matching(identifier: "在 Apple Podcasts 播放").firstMatch.exists)
+        capture(app, "Apple-Podcasts-chart")
+    }
+
     func testSystemTextSizeKeepsPodcastAndNavigationLayoutStable() {
         let app = XCUIApplication()
         var standardSizes: [CGSize] = []
@@ -1749,7 +1777,7 @@ final class NavigationTests: XCTestCase {
             app.terminate()
         }
     }
-    func testNewChannelsLiveDataAndRadarExclusion() {
+    func testNewChannelsLiveData() {
         let app = XCUIApplication()
         for appearance in ["light", "dark"] {
             app.launchArguments = ["-native.appearance", appearance, "-native.selectedChannel", "github", "-native.readingSize", "system", "-native.feedDensity", "standard"]
@@ -1777,7 +1805,7 @@ final class NavigationTests: XCTestCase {
                 capture(app, "GitHub-\(appearance)-\(period)")
             }
             app.buttons["channel-menu"].tap()
-            XCTAssertFalse(app.buttons["Codex Radar"].exists)
+            XCTAssertTrue(channelMenuItem(app, channel: "codexRadar").exists)
             XCTAssertFalse(app.buttons["AI News"].exists)
             channelMenuItem(app, channel: "artificialAnalysis").tap()
             XCTAssertTrue(app.descendants(matching: .any)["analysis-intelligence-heading"].waitForExistence(timeout: 15))

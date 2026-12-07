@@ -275,6 +275,8 @@ struct ChannelFeed: View {
             GithubContent()
         } else if channel.code == "artificialAnalysis", !channel.isRSS {
             AnalysisContent()
+        } else if channel.code == CodexRadar.code, !channel.isRSS {
+            CodexRadarContent()
         } else {
             if channel.code == "arena" {
                 VStack(alignment: .leading, spacing: 8) {
@@ -298,6 +300,13 @@ struct ChannelFeed: View {
             let items = channel.code == "arena" ? feedItems.filter { $0.properties["section"].text == arenaSection } : feedItems
             if items.isEmpty {
                 if store.loading { ProgressView("正在汇集最新资讯…").frame(maxWidth: .infinity, minHeight: 300) }
+                else if channel.code == ApplePodcasts.code && !channel.isRSS {
+                    ContentUnavailableView {
+                        Label(store.channelErrors[ApplePodcasts.code] ?? "暂无单集", systemImage: "headphones")
+                    } actions: {
+                        Button("重新加载") { Task { await store.refresh() } }
+                    }
+                }
                 else { ContentUnavailableView("暂无资讯", systemImage: "newspaper", description: Text("下拉刷新，或选择其他频道")) }
             } else if channel.code == "stock" {
                 VStack(spacing: 0) {
@@ -310,6 +319,12 @@ struct ChannelFeed: View {
                 // The measured footer already includes its top inset; reserve only the feed's top clearance.
                 .frame(height: max(0, viewportSize.height - footerHeight - 4))
             } else {
+                if channel.code == ApplePodcasts.code && !channel.isRSS {
+                    Text("中国区热门单集").channelText(14, weight: .medium).foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 20).padding(.top, 16)
+                        .accessibilityAddTraits(.isHeader)
+                }
                 if channel.code == "tiobe" {
                     TiobeRow(item: nil).padding(.horizontal, 20).padding(.vertical, 12)
                     Divider().padding(.horizontal, 20)
@@ -383,6 +398,15 @@ private struct ChannelTextStyle: ViewModifier {
         let font = family.map { Font.custom($0, fixedSize: points) } ?? .system(size: points, weight: weight)
         let metrics = family.flatMap { UIFont(name: $0, size: points) } ?? .systemFont(ofSize: points)
         content.font(font).lineSpacing(max(0, points * leading - metrics.lineHeight))
+    }
+}
+
+private struct PodcastMetadataLabelStyle: LabelStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        HStack(spacing: 3) {
+            configuration.icon
+            configuration.title
+        }
     }
 }
 
@@ -614,6 +638,11 @@ struct NewsRow: View {
                         }.frame(width: 44, height: 44).contentShape(Rectangle())
                 }.buttonStyle(.plain)
                     .accessibilityLabel(playing ? "暂停" : "播放")
+            } else if channel == ApplePodcasts.code, let url = item.url {
+                Link(destination: url) {
+                    Image(systemName: "arrow.up.right").font(.system(size: 15, weight: .medium))
+                        .frame(width: 44, height: 44).contentShape(Rectangle())
+                }.buttonStyle(.plain).accessibilityLabel("在 Apple Podcasts 播放")
             }
         }.padding(.horizontal, channel == "history" ? 24 : 20)
             .padding(.vertical, isOverview && channel == "sina" && !dynamicTypeSize.isAccessibilitySize ? 0 :
@@ -778,17 +807,27 @@ struct NewsRow: View {
                     }.frame(maxWidth: .infinity, minHeight: source != nil ? 0 : density == .compact ? 72 : 100, alignment: .leading)
                 }
             }.fixedSize(horizontal: false, vertical: source != nil)
-        } else if channel == "xiaoyuzhou" {
+        } else if channel == "xiaoyuzhou" || channel == ApplePodcasts.code {
             HStack(alignment: .center, spacing: 14) {
                 if !dynamicTypeSize.isAccessibilitySize {
-                    Artwork(url: item.image, symbol: "headphones")
-                        .frame(width: density == .compact ? 60 : 90, height: density == .compact ? 60 : 90)
-                        .clipShape(.rect(cornerRadius: 4))
+                    let size: CGFloat = density == .compact || channel == ApplePodcasts.code ? 60 : 90
+                    Artwork(url: item.image, symbol: "headphones").frame(width: size, height: size)
+                        .clipShape(.rect(cornerRadius: channel == ApplePodcasts.code ? 10 : 4))
                 }
                 VStack(alignment: .leading, spacing: 6) {
                     title.lineLimit(dynamicTypeSize.isAccessibilitySize || density == .spacious ? nil : 2).fixedSize(horizontal: false, vertical: true).foregroundStyle(.primary)
-                    Label(item.raw["author"].text, systemImage: "person").lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 1)
-                    Label(item.durationText, systemImage: "clock")
+                    if channel == ApplePodcasts.code {
+                        HStack(spacing: 8) {
+                            Label(item.raw["author"].text, systemImage: "person").lineLimit(1).layoutPriority(-1)
+                            if item.raw["duration"].number > 0 { Label(item.durationText, systemImage: "clock").fixedSize() }
+                            if let date = item.publicationDate {
+                                Label(ApplePodcasts.releaseLabel(for: date), systemImage: "calendar").fixedSize()
+                            }
+                        }.labelStyle(PodcastMetadataLabelStyle()).channelText(12)
+                    } else {
+                        Label(item.raw["author"].text, systemImage: "person").lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 1)
+                        Label(item.durationText, systemImage: "clock")
+                    }
                 }.channelText(14).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading)
             }.foregroundStyle(.primary)
         } else if channel == "doubanMovie" {

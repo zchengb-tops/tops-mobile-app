@@ -66,14 +66,17 @@ struct Channel: Identifiable, Codable, Equatable {
         set { raw["enable"] = .bool(newValue) }
     }
     var supported: Bool { isRSS || Self.codes.contains(code) }
-    static let codes: Set<String> = ["featured", "sina", "zhihu", "sspai", "arena", "xiaoyuzhou", "stock", "36kr", "doubanMovie", "bilibili", "nnGroup", "tiobe", "history", "github", "artificialAnalysis"]
-    var visibleInMobile: Bool { isRSS || !["codexRadar", "aiNews"].contains(code) }
+    static let codes: Set<String> = ["featured", "sina", "zhihu", "sspai", "arena", "xiaoyuzhou", "stock", "36kr", "doubanMovie", "bilibili", "nnGroup", "tiobe", "history", "github", "artificialAnalysis", ApplePodcasts.code, CodexRadar.code]
+    var visibleInMobile: Bool { isRSS || code != "aiNews" }
     var assetName: String { code == "featured" && !isRSS ? "InfoHubLogo" : "channel-\(code)" }
 
     /// Add new native capabilities without resetting order, opt-outs, RSS, or unknown sync fields.
     static func mobileCatalog(existing: [Channel], remote: [Channel]) -> [Channel] {
         var channels = existing
-        let incoming = remote.filter { $0.supported && ($0.raw["isAppEnabled"].flag || $0.code == "artificialAnalysis") }
+        let incoming = remote.filter {
+            $0.supported && ($0.raw["isAppEnabled"].flag || $0.code == "artificialAnalysis"
+                || ([ApplePodcasts.code, CodexRadar.code].contains($0.code) && $0.raw["isExtensionEnabled"].flag))
+        }
         for channel in incoming where !channels.contains(where: { $0.code == channel.code && !$0.isRSS }) {
             channels.append(channel)
         }
@@ -90,6 +93,126 @@ struct Channel: Identifiable, Codable, Equatable {
     }
     var symbol: String {
         ["featured": "square.grid.2x2", "github": "chevron.left.forwardslash.chevron.right", "artificialAnalysis": "chart.bar.xaxis", "sina": "flame", "zhihu": "bubble.left.and.bubble.right", "sspai": "sparkles", "arena": "chart.bar.xaxis", "xiaoyuzhou": "headphones", "stock": "chart.xyaxis.line", "36kr": "newspaper", "doubanMovie": "film", "bilibili": "play.rectangle", "nnGroup": "person.crop.rectangle", "tiobe": "chevron.left.forwardslash.chevron.right", "history": "clock.arrow.circlepath"][code] ?? "dot.radiowaves.left.and.right"
+    }
+}
+
+struct CodexRadar {
+    static let code = "codexRadar"
+    static let path = "news/codex-radar"
+    private static let effortOrder = ["off", "low", "medium", "high", "xhigh", "max", "ultra"]
+
+    struct Point {
+        let score: Double
+        let averagePriceUsd: Double?
+        let averageMinutes: Double?
+        let isPriceEstimated: Bool
+    }
+
+    struct Model: Identifiable {
+        let id: String
+        let pointsByEffort: [String: Point]
+
+        var title: String {
+            id.replacingOccurrences(of: "[-_]+", with: " ", options: .regularExpression)
+                .capitalized.replacingOccurrences(of: "Gpt ", with: "GPT-", options: .anchored)
+        }
+    }
+
+    let models: [Model]
+    let efforts: [String]
+    let updatedAt: Date?
+
+    init(payload: JSON) {
+        var modelOrder: [String] = []
+        var reportedEfforts: [String] = []
+        var pointsByModel: [String: [String: Point]] = [:]
+
+        for raw in payload["comprehensive_points"].array {
+            guard case .string(let modelCode) = raw["model"], case .string(let effortCode) = raw["effort"],
+                  let score = Self.number(raw["iq"]) else { continue }
+            let model = modelCode.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            let effort = effortCode.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            guard !model.isEmpty, !effort.isEmpty, pointsByModel[model]?[effort] == nil else { continue }
+            if pointsByModel[model] == nil { modelOrder.append(model) }
+            if !reportedEfforts.contains(effort) { reportedEfforts.append(effort) }
+            pointsByModel[model, default: [:]][effort] = Point(
+                score: score,
+                averagePriceUsd: Self.number(raw["average_price_usd"]).flatMap { $0 >= 0 ? $0 : nil },
+                averageMinutes: Self.number(raw["average_minutes"]).flatMap { $0 >= 0 ? $0 : nil },
+                isPriceEstimated: raw["price_kind"].text == "estimated"
+            )
+        }
+
+        models = modelOrder.compactMap { id in pointsByModel[id].map { Model(id: id, pointsByEffort: $0) } }
+        efforts = Self.effortOrder.filter { reportedEfforts.contains($0) }
+            + reportedEfforts.filter { !Self.effortOrder.contains($0) }
+        updatedAt = newsDate(payload["source_updated_at"].text)
+    }
+
+    private static func number(_ raw: JSON) -> Double? {
+        guard let value = Double(raw.text), value.isFinite else { return nil }
+        return value
+    }
+}
+
+enum ApplePodcasts {
+    static let code = "applePodcasts"
+    static let path = "news/apple-podcasts"
+
+    static func releaseLabel(for date: Date, now: Date = .now, calendar: Calendar = .current) -> String {
+        let daysAgo = calendar.dateComponents([.day], from: calendar.startOfDay(for: date),
+                                               to: calendar.startOfDay(for: now)).day
+        if daysAgo == 0 { return "今天" }
+        if daysAgo == 1 { return "昨天" }
+        if let daysAgo, (2..<7).contains(daysAgo) { return "\(daysAgo)天前" }
+
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "zh_CN")
+        formatter.calendar = calendar
+        formatter.timeZone = calendar.timeZone
+        formatter.dateFormat = calendar.isDate(date, equalTo: now, toGranularity: .year) ? "M月d日" : "yyyy年M月d日"
+        return formatter.string(from: date)
+    }
+
+    static func episodes(in payload: JSON) -> [NewsItem] {
+        var seenIDs = Set<String>()
+        return payload["episodes"].array.enumerated().compactMap { index, episode in
+            let id = episode["id"].text
+            let title = episode["title"].text.trimmingCharacters(in: .whitespacesAndNewlines)
+            let showTitle = episode["showTitle"].text.trimmingCharacters(in: .whitespacesAndNewlines)
+            let rank = episode["rank"].number
+            guard !id.isEmpty, id.utf8.allSatisfy({ (48...57).contains($0) }),
+                  !title.isEmpty, !showTitle.isEmpty, rank.isFinite, rank >= 1, rank == rank.rounded(),
+                  let link = httpsComponents(episode["url"].text), link.host?.lowercased() == "podcasts.apple.com",
+                  link.queryItems?.first(where: { $0.name == "i" })?.value == id,
+                  let url = link.url, seenIDs.insert(id).inserted else { return nil }
+
+            var raw: [String: JSON] = [
+                "applePodcastEpisodeID": .string(id), "title": .string(title),
+                "author": .string(showTitle), "rankNum": .number(rank),
+                "url": .string(url.absoluteString), "publishDate": episode["releaseDate"]
+            ]
+            if let artwork = httpsComponents(episode["artworkUrl"].text),
+               artwork.host?.lowercased().hasSuffix(".mzstatic.com") == true, let url = artwork.url {
+                raw["coverUrl"] = .string(url.absoluteString)
+            }
+            if let audio = httpsComponents(episode["mediaUrl"].text), let host = audio.host?.lowercased(),
+               host.range(of: #"\.[a-z][a-z0-9-]*\z"#, options: .regularExpression) != nil,
+               host.range(of: #"\.(localhost|local|internal|test|invalid|example|onion|home\.arpa)\z"#, options: .regularExpression) == nil,
+               let url = audio.url {
+                raw["mediaUrl"] = .string(url.absoluteString)
+            }
+            if let duration = Double(episode["durationSeconds"].text), duration.isFinite, duration > 0 {
+                raw["duration"] = .number(duration)
+            }
+            return NewsItem(raw: .object(raw), index: index)
+        }
+    }
+
+    private static func httpsComponents(_ value: String) -> URLComponents? {
+        guard let components = URLComponents(string: value), components.scheme?.lowercased() == "https",
+              components.user == nil, components.password == nil, components.port == nil else { return nil }
+        return components
     }
 }
 
@@ -160,7 +283,11 @@ struct NewsItem: Identifiable, Hashable {
     init(raw: JSON, index: Int) {
         self.raw = raw
         self.index = index
-        id = raw.first("shortLink", "url", "link") + "-\(index)"
+        if let episodeID = raw["applePodcastEpisodeID"].text.nilIfEmpty {
+            id = "apple-podcasts:\(episodeID)"
+        } else {
+            id = raw.first("shortLink", "url", "link") + "-\(index)"
+        }
     }
 
     var title: String { raw.first("title", "name") }
@@ -171,8 +298,16 @@ struct NewsItem: Identifiable, Hashable {
         return webURL(value.hasPrefix("http://") ? "https://" + value.dropFirst(7) : value)
     }
     var playerImage: URL? {
-        guard let image, ["image.xyzcdn.net", "bts-image.xyzcdn.net"].contains(image.host?.lowercased() ?? ""),
-              var components = URLComponents(url: image, resolvingAgainstBaseURL: false) else { return image }
+        guard let image, var components = URLComponents(url: image, resolvingAgainstBaseURL: false) else { return image }
+        let host = image.host?.lowercased() ?? ""
+        if !raw["applePodcastEpisodeID"].text.isEmpty, host.hasSuffix(".mzstatic.com"),
+           components.percentEncodedPath.hasPrefix("/image/thumb/") {
+            components.percentEncodedPath = components.percentEncodedPath.replacingOccurrences(
+                of: #"/240x240bb\.(jpg|png|webp)$"#, with: "/1200x1200bb.$1", options: .regularExpression
+            )
+            return components.url ?? image
+        }
+        guard ["image.xyzcdn.net", "bts-image.xyzcdn.net"].contains(host) else { return image }
         // Missing episode artwork falls back to a podcast thumbnail; expand known provider variants only.
         components.percentEncodedPath = components.percentEncodedPath.replacingOccurrences(of: "@(thumbnail|small|middle)$", with: "@large", options: .regularExpression)
         return components.url ?? image

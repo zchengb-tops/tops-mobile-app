@@ -79,7 +79,7 @@ import MediaPlayer
         self.item = item; error = nil; duration = item.raw["duration"].number
         prepare(url)
         let saved = UserDefaults.standard.double(forKey: "native.position.\(item.id)")
-        seek(saved >= duration - 1 ? 0 : saved)
+        seek(duration > 0 && saved >= duration - 1 ? 0 : saved)
         UserDefaults.standard.set(try? JSONEncoder().encode(JSON.object(["item": item.raw, "index": .number(Double(item.index))])), forKey: "native.lastPodcast")
         resume()
     }
@@ -95,7 +95,7 @@ import MediaPlayer
     func toggle() { isPlaying ? pause() : resume() }
     func skip(_ seconds: Double) { seek(position + seconds) }
     func seek(_ seconds: Double) {
-        let value = min(max(0, seconds), max(duration, 0))
+        let value = duration > 0 ? min(max(0, seconds), duration) : max(0, seconds)
         position = value
         player.seek(to: CMTime(seconds: value, preferredTimescale: 600))
         updateNowPlaying()
@@ -169,8 +169,10 @@ struct PlayerView: View {
                     .accessibilityIdentifier("player-scroll")
                     .safeAreaInset(edge: .bottom, spacing: 0) {
                         Button(role: .destructive) { player.stop(); dismiss() } label: {
-                            Image(systemName: "stop.fill").font(.subheadline)
-                                .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+                            Label("结束播放", systemImage: "stop.fill")
+                                .font(.subheadline.weight(.semibold))
+                                .padding(.horizontal, 18).frame(minHeight: 48)
+                                .glassSurface(in: Capsule()).contentShape(Capsule())
                         }.buttonStyle(.plain).foregroundStyle(.red).accessibilityIdentifier("player-stop")
                             .accessibilityLabel("结束播放").accessibilityHint("停止音频并关闭播放器")
                             .padding(.bottom, 8).frame(maxWidth: .infinity)

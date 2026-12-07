@@ -153,6 +153,10 @@ private actor RSSUITestAPI {
             if shouldFail { throw APIError.message("测试订阅失败，请重试") }
             response = #"{"description":"Fixture RSS metadata","iconUrl":""}"#
         case "rss-resource/title": response = #""自定义测试来源""#
+        case "news-channels/default" where ProcessInfo.processInfo.environment["INFOHUB_UI_TEST_APPLE_PODCASTS"] == "1":
+            response = #"[{"channelCode":"applePodcasts","title":"Apple Podcasts","isAppEnabled":false,"isExtensionEnabled":true,"isDefaultSubscribed":true}]"#
+        case ApplePodcasts.path where ProcessInfo.processInfo.environment["INFOHUB_UI_TEST_APPLE_PODCASTS"] == "1":
+            response = #"{"episodes":[{"rank":1,"id":"101","title":"测试播客单集","showTitle":"测试节目","url":"https://podcasts.apple.com/cn/podcast/id100?i=101","mediaUrl":"https://audio.example.com/episode.mp3","durationSeconds":2400,"releaseDate":"2026-11-20T12:00:00Z"},{"rank":2,"id":"102","title":"测试外部单集","showTitle":"测试节目","url":"https://podcasts.apple.com/cn/podcast/id100?i=102","mediaUrl":null,"durationSeconds":null}]}"#
         case "news-channels/default":
             response = ProcessInfo.processInfo.environment["INFOHUB_UI_TEST_PLAYER"] == "1"
                 ? #"[{"channelCode":"xiaoyuzhou","title":"小宇宙","isAppEnabled":true,"enable":true}]"#

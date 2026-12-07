@@ -11,6 +11,7 @@ enum FeedDensity: String, CaseIterable, Identifiable {
 @MainActor @Observable final class AppStore {
     var channels: [Channel] = []
     var news: JSON = .object([:])
+    private(set) var codexRadar: CodexRadar?
     var rss: JSON = .object([:])
     var loading = false
     var channelErrors: [String: String] = [:]
@@ -48,6 +49,8 @@ enum FeedDensity: String, CaseIterable, Identifiable {
         if let data = UserDefaults.standard.data(forKey: "native.channels"), let raw = try? JSONDecoder().decode([JSON].self, from: data) { channels = raw.map(Channel.init) }
         if let data = try? Data(contentsOf: cacheURL), let cached = try? JSONDecoder().decode(JSON.self, from: data) {
             news = cached["news"]; rss = cached["rss"]
+            let cachedRadar = CodexRadar(payload: news[CodexRadar.code])
+            if !cachedRadar.models.isEmpty { codexRadar = cachedRadar }
         }
         if !channels.isEmpty { channels = Channel.mobileCatalog(existing: channels, remote: []) }
         #if DEBUG
@@ -80,6 +83,10 @@ enum FeedDensity: String, CaseIterable, Identifiable {
         async let normal = fetchNews("normal-news")
         async let github = fetchNews("news/github")
         async let analysis = fetchNews("news/artificial-analysis")
+        let hasApplePodcasts = channels.contains { !$0.isRSS && $0.code == ApplePodcasts.code }
+        async let podcasts: Result<JSON, Error>? = hasApplePodcasts ? fetchNews(ApplePodcasts.path) : nil
+        let hasCodexRadar = channels.contains { !$0.isRSS && $0.code == CodexRadar.code }
+        async let radar: Result<JSON, Error>? = hasCodexRadar ? fetchNews(CodexRadar.path) : nil
         let results = await (normal, github, analysis)
         if case .success(let payload) = results.0 {
             // Special channels use separate endpoints and keep their last good payload on failure.
@@ -87,6 +94,8 @@ enum FeedDensity: String, CaseIterable, Identifiable {
         } else if case .failure(let failure) = results.0 { error = failure.localizedDescription }
         applyChannelResult(results.1, code: "github")
         applyChannelResult(results.2, code: "artificialAnalysis")
+        if let podcastResult = await podcasts { applyChannelResult(podcastResult, code: ApplePodcasts.code) }
+        if let radarResult = await radar { applyChannelResult(radarResult, code: CodexRadar.code) }
         await refreshRSS()
         do {
             try FileManager.default.createDirectory(at: cacheURL.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -109,6 +118,16 @@ enum FeedDensity: String, CaseIterable, Identifiable {
                 guard valid else { throw APIError.message("GitHub 榜单暂时不可用，下拉重试") }
                 let failed = GithubPeriod.allCases.filter { $0.items(in: payload).isEmpty }
                 channelErrors[code] = failed.isEmpty ? nil : failed.map(\.title).joined(separator: "、") + "更新失败，保留上次内容"
+            } else if code == ApplePodcasts.code {
+                guard !ApplePodcasts.episodes(in: payload).isEmpty else {
+                    throw APIError.message("Apple Podcasts 榜单暂时不可用")
+                }
+                news[code] = payload; channelErrors[code] = nil
+            } else if code == CodexRadar.code {
+                let benchmark = CodexRadar(payload: payload)
+                guard !benchmark.models.isEmpty else { throw APIError.message("Codex Radar 榜单暂时不可用") }
+                codexRadar = benchmark
+                news[code] = payload; channelErrors[code] = nil
             } else {
                 guard !AnalysisChart.charts(in: payload).isEmpty else { throw APIError.message("AI Analysis 榜单暂时不可用，下拉重试") }
                 news[code] = payload; channelErrors[code] = nil
@@ -125,6 +144,7 @@ enum FeedDensity: String, CaseIterable, Identifiable {
     }
     func items(for channel: Channel) -> [NewsItem] {
         if channel.code == "github", !channel.isRSS { return GithubPeriod.daily.items(in: news["github"]) }
+        if channel.code == ApplePodcasts.code, !channel.isRSS { return ApplePodcasts.episodes(in: news[ApplePodcasts.code]) }
         let rows = channel.isRSS ? rss[channel.rssURL]["items"].array : news[channel.code].array
         return rows.enumerated().map { NewsItem(raw: $0.element, index: $0.offset) }
     }

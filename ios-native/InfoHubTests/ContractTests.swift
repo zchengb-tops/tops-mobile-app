@@ -607,6 +607,16 @@ final class ContractTests: XCTestCase {
         }
         let insecure = NewsItem(raw: .object(["coverUrl": .string("http://image.xyzcdn.net/cover@thumbnail")]), index: 0)
         XCTAssertEqual(insecure.playerImage?.absoluteString, "https://image.xyzcdn.net/cover@large")
+        let appleCover = "https://is1-ssl.mzstatic.com/image/thumb/Podcasts211/folder%2Fart.jpg/240x240bb.jpg?token=a%2Bb"
+        let apple = NewsItem(raw: .object(["applePodcastEpisodeID": .string("101"), "coverUrl": .string(appleCover)]), index: 0)
+        XCTAssertEqual(apple.image?.absoluteString, appleCover)
+        XCTAssertEqual(apple.playerImage?.absoluteString, "https://is1-ssl.mzstatic.com/image/thumb/Podcasts211/folder%2Fart.jpg/1200x1200bb.jpg?token=a%2Bb")
+        let otherHost = NewsItem(raw: .object(["applePodcastEpisodeID": .string("101"),
+            "coverUrl": .string("https://example.com/image/thumb/art/240x240bb.jpg")]), index: 0)
+        XCTAssertEqual(otherHost.playerImage, otherHost.image)
+        let larger = NewsItem(raw: .object(["applePodcastEpisodeID": .string("101"),
+            "coverUrl": .string("https://is1-ssl.mzstatic.com/image/thumb/art/1600x1600bb.jpg")]), index: 0)
+        XCTAssertEqual(larger.playerImage, larger.image)
         XCTAssertNil(NewsItem(raw: .object(["coverUrl": .string("file:///cover.png")]), index: 0).playerImage)
         XCTAssertNil(NewsItem(raw: .object([:]), index: 0).playerImage)
     }
@@ -789,9 +799,11 @@ final class ContractTests: XCTestCase {
         let github = Channel(.object(["id": .number(20), "channelCode": .string("github"), "title": .string("GitHub"), "enable": .bool(false), "custom": .string("keep")]))
         let rss = Channel(.object(["id": .string("my-feed"), "isRss": .bool(true), "title": .string("Feed"), "rssUrl": .string("https://example.com/feed"), "enable": .bool(true)]))
         let future = Channel(.object(["id": .number(50), "channelCode": .string("future"), "title": .string("Future")]))
-        let radar = Channel(.object(["id": .number(51), "channelCode": .string("codexRadar"), "title": .string("Radar"), "enable": .bool(true)]))
-        let remote = ["sina", "github", "artificialAnalysis", "codexRadar", "aiNews"].map { code in
-            Channel(.object(["channelCode": .string(code), "title": .string(code), "isAppEnabled": .bool(code == "sina" || code == "github"), "isDefaultSubscribed": .bool(true)]))
+        let radar = Channel(.object(["id": .number(51), "channelCode": .string(CodexRadar.code), "title": .string("Codex Radar"), "enable": .bool(false)]))
+        let remote = ["sina", "github", "artificialAnalysis", CodexRadar.code, "aiNews"].map { code in
+            Channel(.object(["channelCode": .string(code), "title": .string(code),
+                "isAppEnabled": .bool(code == "sina" || code == "github"),
+                "isExtensionEnabled": .bool(code == CodexRadar.code), "isDefaultSubscribed": .bool(true)]))
         }
         let result = Channel.mobileCatalog(existing: [rss, github, future, radar], remote: remote)
         XCTAssertEqual(result.filter { $0.code == "github" }.count, 1)
@@ -799,10 +811,107 @@ final class ContractTests: XCTestCase {
         XCTAssertEqual(result.filter { ["my-feed", "github", "future", "codexRadar"].contains($0.id) }.map(\.id), [rss.id, github.id, future.id, radar.id])
         XCTAssertEqual(result.first?.code, "featured")
         XCTAssertTrue(try XCTUnwrap(result.first { $0.code == "artificialAnalysis" }).enabled)
-        XCTAssertFalse(radar.supported); XCTAssertFalse(radar.visibleInMobile)
+        XCTAssertTrue(radar.supported)
+        XCTAssertTrue(radar.visibleInMobile)
+        XCTAssertNotNil(UIImage(named: radar.assetName))
+        XCTAssertEqual(result.first { $0.code == CodexRadar.code }, radar)
+        XCTAssertTrue(try XCTUnwrap(Channel.mobileCatalog(existing: [], remote: remote).first { $0.code == CodexRadar.code }).enabled)
         XCTAssertFalse(result.contains { $0.code == "aiNews" })
         XCTAssertEqual(Channel.mobileCatalog(existing: result, remote: remote), result, "Refreshing must not duplicate channels or reset opt-outs")
     }
+
+    @MainActor func testCodexRadarGroupsEffortsAndKeepsLastValidBenchmark() throws {
+        let payload = try JSONDecoder().decode(JSON.self, from: Data(#"""
+        {
+          "source_updated_at": "2026-12-03T22:56:33.704167+00:00",
+          "comprehensive_points": [
+            {"model":"gpt-6.2-sol","effort":"HIGH","iq":128.4,"average_price_usd":0,"average_minutes":1.25},
+            {"model":"gpt-6.2-sol","effort":"high","iq":99},
+            {"model":"gpt-6.2-sol","effort":" low ","iq":"106.3","price_kind":"estimated","average_price_usd":0.08,"average_minutes":-1},
+            {"model":"gpt-6.2-astra","effort":"preview","iq":148,"average_minutes":0},
+            {"model":"invalid","effort":"high","iq":"nan"},
+            {"model":"invalid","effort":"low","iq":true}
+          ]
+        }
+        """#.utf8))
+        let store = AppStore()
+        store.applyChannelResult(.success(payload), code: CodexRadar.code)
+        let benchmark = try XCTUnwrap(store.codexRadar)
+        XCTAssertEqual(benchmark.models.map(\.title), ["GPT-6.2 Sol", "GPT-6.2 Astra"])
+        XCTAssertEqual(benchmark.efforts, ["low", "high", "preview"])
+        XCTAssertEqual(benchmark.models.first?.pointsByEffort["high"]?.score, 128.4)
+        XCTAssertEqual(benchmark.models.first?.pointsByEffort["high"]?.averagePriceUsd, 0)
+        XCTAssertEqual(benchmark.models.last?.pointsByEffort["preview"]?.averageMinutes, 0)
+        XCTAssertTrue(benchmark.models.first?.pointsByEffort["low"]?.isPriceEstimated == true)
+        XCTAssertNil(benchmark.models.first?.pointsByEffort["low"]?.averageMinutes)
+        XCTAssertNil(benchmark.models.last?.pointsByEffort["low"])
+        XCTAssertNotNil(benchmark.updatedAt)
+
+        store.applyChannelResult(.success(.object([:])), code: CodexRadar.code)
+        XCTAssertEqual(store.news[CodexRadar.code], payload)
+        XCTAssertEqual(store.codexRadar?.models.map(\.id), benchmark.models.map(\.id))
+        XCTAssertNotNil(store.channelErrors[CodexRadar.code])
+    }
+    @MainActor func testApplePodcastsNormalizesEpisodesAndKeepsLastGoodChart() throws {
+        func episode(id: String, rank: Int, url: String, media: String, duration: JSON) -> JSON {
+            .object(["rank": .number(Double(rank)), "id": .string(id), "title": .string(" 测试单集 "),
+                     "showTitle": .string("测试节目"), "url": .string(url), "mediaUrl": .string(media),
+                     "artworkUrl": .string("https://is1-ssl.mzstatic.com/art.jpg"),
+                     "durationSeconds": duration, "releaseDate": .string("2026-11-20T12:00:00Z")])
+        }
+        let appleURL = "https://podcasts.apple.com/cn/podcast/id100"
+        let first = episode(id: "101", rank: 1, url: "\(appleURL)?i=101", media: "https://audio.example.com/item.mp3", duration: .number(2400))
+        let second = episode(id: "102", rank: 2, url: "\(appleURL)?i=102", media: "https://127.0.0.1/item.mp3", duration: .null)
+        let wrongEpisode = episode(id: "103", rank: 3, url: "\(appleURL)?i=102", media: "", duration: .null)
+        let payload = JSON.object(["episodes": .array([first, first, wrongEpisode, second])])
+
+        let items = ApplePodcasts.episodes(in: payload)
+        XCTAssertEqual(items.map(\.id), ["apple-podcasts:101", "apple-podcasts:102"])
+        let playable = try XCTUnwrap(items.first)
+        XCTAssertEqual(playable.title, "测试单集")
+        XCTAssertEqual(playable.raw["author"].text, "测试节目")
+        XCTAssertEqual(playable.audio?.host, "audio.example.com")
+        XCTAssertEqual(playable.raw["duration"].number, 2400)
+        XCTAssertEqual(playable.image?.host, "is1-ssl.mzstatic.com")
+        XCTAssertNotNil(playable.publicationDate)
+        XCTAssertNil(items.last?.audio)
+        XCTAssertNotNil(items.last?.url)
+        XCTAssertEqual(ApplePodcasts.episodes(in: .object(["episodes": .array([second, first])])).last?.id, playable.id)
+
+        let store = AppStore()
+        store.applyChannelResult(.success(payload), code: ApplePodcasts.code)
+        store.applyChannelResult(.success(.object(["episodes": .array([wrongEpisode])])), code: ApplePodcasts.code)
+        XCTAssertEqual(store.news[ApplePodcasts.code], payload)
+        XCTAssertNotNil(store.channelErrors[ApplePodcasts.code])
+    }
+
+    func testApplePodcastsReleaseLabelUsesLocalCalendarDays() throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = try XCTUnwrap(TimeZone(identifier: "America/Los_Angeles"))
+        let now = try XCTUnwrap(calendar.date(from: DateComponents(year: 2026, month: 3, day: 9, hour: 1)))
+        func date(_ day: Int) throws -> Date {
+            try XCTUnwrap(calendar.date(from: DateComponents(year: 2026, month: 3, day: day, hour: 23)))
+        }
+        XCTAssertEqual(ApplePodcasts.releaseLabel(for: try date(9), now: now, calendar: calendar), "今天")
+        XCTAssertEqual(ApplePodcasts.releaseLabel(for: try date(8), now: now, calendar: calendar), "昨天")
+        XCTAssertEqual(ApplePodcasts.releaseLabel(for: try date(7), now: now, calendar: calendar), "2天前")
+        XCTAssertEqual(ApplePodcasts.releaseLabel(for: try date(2), now: now, calendar: calendar), "3月2日")
+        let lastYear = try XCTUnwrap(calendar.date(from: DateComponents(year: 2025, month: 12, day: 31)))
+        XCTAssertEqual(ApplePodcasts.releaseLabel(for: lastYear, now: now, calendar: calendar), "2025年12月31日")
+    }
+
+    func testApplePodcastsUsesPublishedCatalogAndPreservesOptOut() throws {
+        let remote = Channel(.object(["channelCode": .string(ApplePodcasts.code), "title": .string("Apple Podcasts"),
+            "isAppEnabled": .bool(false), "isExtensionEnabled": .bool(true), "isDefaultSubscribed": .bool(true)]))
+        let added = try XCTUnwrap(Channel.mobileCatalog(existing: [], remote: [remote]).first { $0.code == ApplePodcasts.code })
+        XCTAssertTrue(added.enabled)
+        XCTAssertEqual(added.title, "Apple Podcasts")
+        XCTAssertNotNil(UIImage(named: added.assetName))
+        var disabled = added
+        disabled.enabled = false
+        XCTAssertEqual(Channel.mobileCatalog(existing: [disabled], remote: [remote]).filter { $0.code == ApplePodcasts.code }, [disabled])
+    }
+
     func testNewChannelPayloadsAndSafeModelLinks() throws {
         let github = try JSONDecoder().decode(JSON.self, from: Data(#"{"daily":{"items":[{"title":"owner/repo","link":"https://github.com/owner/repo","rankNum":"1","properties":{"stars":"1,234","starsSince":"321 stars today","description":"Actual description"}},{"title":"bad","link":"javascript:alert(1)"}]},"weekly":{"items":[{"title":"owner/week","link":"https://github.com/owner/week"}]},"monthly":{"items":[]}}"#.utf8))
         XCTAssertEqual(GithubPeriod.daily.items(in: github).count, 1)
