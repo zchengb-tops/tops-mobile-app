@@ -118,7 +118,10 @@ final class ContractTests: XCTestCase {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.protocolClasses = [AuthFixtureProtocol.self]
         let api = API(baseURL: URL(string: "https://fixture.invalid/api")!, session: URLSession(configuration: configuration))
-        let store = AppStore(api: api)
+        let suite = "login-overview-\(UUID().uuidString)"
+        let overviewDefaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { overviewDefaults.removePersistentDomain(forName: suite) }
+        let store = AppStore(api: api, overviewDefaults: overviewDefaults)
         XCTAssertFalse(store.loggedIn)
         AuthFixtureProtocol.signInToken = "fixture-a"
         let loginChanged = expectation(description: "Login is observable")
@@ -279,6 +282,163 @@ final class ContractTests: XCTestCase {
             XCTAssertEqual(scene.traitCollection.preferredContentSizeCategory, .large)
         }
     }
+    @MainActor func testOverviewSettingsPreserveExtensionChoicesAndSubscriptions() throws {
+        let input = #"""
+        {"showSectionTitles":true,"order":["技术榜单","开源与技术","热点与市场"],
+         "hidden":["市场动态","影音生活"],"hiddenChannels":["zhihu","future-channel"],
+         "hiddenDetails":["sina:热搜","rss-a:最新文章"]}
+        """#
+        var settings = try JSONDecoder().decode(OverviewSettings.self, from: Data(input.utf8))
+        XCTAssertEqual(settings.order, [.technology, .headlines, .reading, .media, .subscriptions])
+        XCTAssertTrue(settings.showSectionTitles)
+        XCTAssertEqual(settings.hiddenChannels, ["stock", "zhihu", "future-channel"])
+        let weibo = Channel(.object(["channelCode": .string("sina"), "enable": .bool(false)]))
+        let feed = Channel(.object(["isRss": .bool(true), "id": .string("rss-a"), "enable": .bool(true)]))
+        let disabledFeed = Channel(.object(["isRss": .bool(true), "id": .string("rss-b"), "enable": .bool(false)]))
+        let catalog = [weibo, feed, disabledFeed, Channel(.object(["channelCode": .string("featured")]))]
+        XCTAssertFalse(settings.hasSelection(in: catalog))
+        settings.setVisible(true, channel: weibo)
+        XCTAssertTrue(settings.hasSelection(in: catalog))
+        XCTAssertEqual(settings.visibleChannels(in: .headlines, catalog: catalog), [weibo])
+        XCTAssertFalse(weibo.enabled)
+        settings.setVisible(true, channel: feed)
+        settings.setVisible(false, section: .headlines)
+        XCTAssertEqual(settings.visibleChannels(in: .subscriptions, catalog: catalog), [feed])
+        XCTAssertTrue(settings.hiddenDetails.isEmpty)
+        XCTAssertEqual(try JSONDecoder().decode(OverviewSettings.self, from: JSONEncoder().encode(settings)), settings)
+        XCTAssertTrue(OverviewSection.media.codes.contains(ApplePodcasts.code))
+        XCTAssertTrue(OverviewSection.technology.codes.contains(CodexRadar.code))
+    }
+
+    @MainActor func testOverviewSyncPreservesBothCopiesAndSeparatesAccounts() async throws {
+        let suite = "overview-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        let preferences = OverviewPreferences(defaults: defaults)
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [ProfileFixtureProtocol.self]
+        let session = URLSession(configuration: configuration)
+        let api = API(baseURL: URL(string: "https://profile.invalid/api")!, session: session)
+        setenv("INFOHUB_TEST_FAKE_CREDENTIALS", "1", 1)
+        let originalToken = Credential.shared.token
+        defer {
+            session.invalidateAndCancel()
+            ProfileFixtureProtocol.handler = nil
+            defaults.removePersistentDomain(forName: suite)
+            Credential.shared.clear()
+            if let originalToken { try? Credential.shared.save(originalToken) }
+            unsetenv("INFOHUB_TEST_FAKE_CREDENTIALS")
+        }
+
+        let account = "a@example.invalid"
+        var local = OverviewSettings()
+        local.hidden = [.media]
+        try preferences.save(local)
+        XCTAssertNil(preferences.sync(api: api, email: "", enabled: true))
+        try Credential.shared.save("fixture-overview")
+        preferences.activate(email: account)
+        XCTAssertEqual(preferences.saved, local)
+        XCTAssertNil(preferences.sync(api: api, email: account, enabled: false))
+        XCTAssertNil(preferences.sync(api: api, email: "b@example.invalid", enabled: true))
+
+        let uploaded = expectation(description: "Upload only the guest's saved layout")
+        ProfileFixtureProtocol.handler = { request in
+            XCTAssertEqual(request.url?.path, "/api/user/overview-settings")
+            if request.httpMethod == "GET" { return (200, #"{"content":null,"version":null}"#, 0) }
+            XCTAssertEqual(request.httpMethod, "PUT")
+            let body = try? JSONDecoder().decode(JSON.self, from: request.httpBody ?? Data())
+            XCTAssertEqual(body?.object["expectedVersion"], .null)
+            XCTAssertEqual(body?["content"]["hidden"], .array([.string("影音生活")]))
+            uploaded.fulfill()
+            return (200, #"{"version":1,"content":{"order":["热点与市场","阅读与见闻","开源与技术","影音生活","我的订阅"],"hidden":["影音生活"],"hiddenChannels":[],"hiddenDetails":[],"showSectionTitles":false}}"#, 0)
+        }
+        await preferences.sync(api: api, email: account, enabled: true)?.value
+        await fulfillment(of: [uploaded], timeout: 2)
+        XCTAssertNil(preferences.issue)
+
+        let cloud = #"{"version":2,"content":{"order":["影音生活"],"hidden":[],"hiddenChannels":["sina"],"hiddenDetails":[],"showSectionTitles":true}}"#
+        local.hidden = [.reading]
+        try preferences.save(local)
+        ProfileFixtureProtocol.handler = { request in
+            XCTAssertEqual(request.httpMethod, "GET", "A conflict needs an explicit choice")
+            return (200, cloud, 0)
+        }
+        await preferences.sync(api: api, email: account, enabled: true)?.value
+        guard case .conflict(let remote, version: 2) = preferences.issue else { return XCTFail("Expected a conflict") }
+        XCTAssertEqual(preferences.saved, local)
+        XCTAssertEqual(remote.order.first, .media)
+
+        var versionChanged = false
+        ProfileFixtureProtocol.handler = { request in
+            if request.httpMethod == "PUT" {
+                let body = try? JSONDecoder().decode(JSON.self, from: request.httpBody ?? Data())
+                XCTAssertEqual(body?["expectedVersion"], .number(2))
+                XCTAssertFalse(versionChanged, "A stale choice must never overwrite the latest cloud update")
+                versionChanged = true
+                return (409, "{}", 0)
+            }
+            let latest = cloud.replacingOccurrences(of: #""version":2"#, with: #""version":3"#)
+            return (200, versionChanged ? latest : cloud, 0)
+        }
+        await preferences.sync(api: api, email: account, enabled: true, keepLocalVersion: 2)?.value
+        guard case .conflict(_, version: 3) = preferences.issue else { return XCTFail("Expected a fresh comparison") }
+        XCTAssertEqual(preferences.saved, local)
+        try preferences.useCloudCopy()
+        XCTAssertEqual(OverviewPreferences(defaults: defaults).saved, remote)
+
+        let started = expectation(description: "Pending sync for A")
+        ProfileFixtureProtocol.handler = { _ in
+            started.fulfill()
+            return (200, cloud, 0.2)
+        }
+        let pending = preferences.sync(api: api, email: account, enabled: true)
+        await fulfillment(of: [started], timeout: 2)
+        preferences.activate(email: "b@example.invalid")
+        XCTAssertNil(preferences.saved)
+        try preferences.save(local)
+        await pending?.value
+        XCTAssertEqual(preferences.saved, local)
+        preferences.activate(email: account.uppercased())
+        XCTAssertEqual(preferences.saved, remote)
+    }
+
+    @MainActor func testSwipePreviewClampsAndReverses() {
+        let channels = ["featured", "sina", "zhihu"].map { Channel(.object(["channelCode": .string($0)])) }
+        let swipe = ChannelSwipe()
+        swipe.update(page: -0.2, channels: channels)
+        XCTAssertEqual(swipe.page, 0)
+        swipe.update(page: 1.49, channels: channels)
+        XCTAssertEqual(swipe.highlightedID, "sina")
+        swipe.update(page: 1.51, channels: channels)
+        XCTAssertEqual(swipe.highlightedID, "zhihu")
+        swipe.update(page: 1.1, channels: channels)
+        XCTAssertEqual(swipe.highlightedID, "sina")
+        swipe.update(page: .nan, channels: channels)
+        XCTAssertEqual(swipe.page, 1.1)
+        swipe.update(page: 3.2, channels: channels)
+        XCTAssertEqual(swipe.page, 2)
+        swipe.reset()
+        XCTAssertNil(swipe.highlightedID)
+        XCTAssertNil(swipe.page)
+    }
+
+    @MainActor func testFeedCacheInvalidationAfterRefreshAndRSSChange() {
+        let store = AppStore()
+        let channel = Channel(.object(["channelCode": .string("sina")]))
+        let first = JSON.array([.object(["title": .string("First")])])
+        let second = JSON.array([.object(["title": .string("Second")])])
+        store.news["sina"] = first
+        XCTAssertEqual(store.items(for: channel).first?.title, "First")
+        store.news["sina"] = second
+        XCTAssertEqual(store.items(for: channel).first?.title, "Second")
+        var rss = Channel(.object(["isRss": .bool(true), "id": .string("rss"), "rssUrl": .string("a")]))
+        store.rss = .object(["a": .object(["items": first]), "b": .object(["items": second])])
+        XCTAssertEqual(store.items(for: rss).first?.title, "First")
+        rss.raw["rssUrl"] = .string("b")
+        XCTAssertEqual(store.items(for: rss).first?.title, "Second")
+        store.rss = .object([:])
+        XCTAssertTrue(store.items(for: rss).isEmpty)
+    }
+
     @MainActor func testOverviewArticleCoverKeepsLandscapeRatio() throws {
         let wideArtwork = UIGraphicsImageRenderer(size: CGSize(width: 300, height: 200)).image { context in
             UIColor.red.setFill()
@@ -838,6 +998,8 @@ final class ContractTests: XCTestCase {
         store.applyChannelResult(.success(payload), code: CodexRadar.code)
         let benchmark = try XCTUnwrap(store.codexRadar)
         XCTAssertEqual(benchmark.models.map(\.title), ["GPT-6.2 Sol", "GPT-6.2 Astra"])
+        XCTAssertEqual(benchmark.highlights.map(\.point.score), [148, 128.4])
+        XCTAssertEqual(benchmark.highlights.map(\.effort), ["preview", "high"])
         XCTAssertEqual(benchmark.efforts, ["low", "high", "preview"])
         XCTAssertEqual(benchmark.models.first?.pointsByEffort["high"]?.score, 128.4)
         XCTAssertEqual(benchmark.models.first?.pointsByEffort["high"]?.averagePriceUsd, 0)
@@ -944,9 +1106,67 @@ final class ContractTests: XCTestCase {
         store.applyChannelResult(.success(analysis), code: "artificialAnalysis")
         store.applyChannelResult(.success(.object([:])), code: "artificialAnalysis")
         XCTAssertEqual(store.news["artificialAnalysis"], analysis)
+        XCTAssertEqual(store.analysis.models.map(\.id), ["Model"])
         XCTAssertEqual(store.news["sina"], .array([.string("unchanged")]))
         XCTAssertNotNil(store.channelErrors["artificialAnalysis"])
     }
+    func testAnalysisJoinsVariantsAcrossRankingsAndKeepsMissingReadings() throws {
+        let payload = try JSONDecoder().decode(JSON.self, from: Data(#"""
+        {"charts":[
+          {"key":"cost","points":[
+            {"label":"GPT (low)","value":0,"details_url":"/models/gpt"},
+            {"label":"GPT (high)","value":0.25,"details_url":"/models/gpt"},
+            {"label":"Only price","value":1.25}]},
+          {"key":"intelligence","points":[
+            {"label":"GPT (low)","value":30},{"label":"Unpriced","value":60},
+            {"label":"GPT (high)","value":60},{"label":"GPT (high)","value":2}]},
+          {"key":"speed","points":[
+            {"label":"GPT (high)","value":"invalid"},{"label":"GPT (low)","value":180.8},
+            {"label":"Unpriced","value":90.4},{"label":"Only speed","value":0}]}
+        ]}
+        """#.utf8))
+        let benchmark = AnalysisBenchmark(charts: AnalysisChart.charts(in: payload))
+        let all = benchmark.models
+        XCTAssertEqual(all.map(\.id), ["Unpriced", "GPT (high)", "GPT (low)", "Only speed", "Only price"])
+        XCTAssertEqual(all[1].readings[.intelligence]?.rank, 1)
+        XCTAssertEqual(all[2].readings[.intelligence]?.rank, 3)
+        XCTAssertEqual(all[1].readings[.cost]?.rank, 2)
+        XCTAssertEqual(all[1].readings[.cost]?.formatted, "$0.250")
+        XCTAssertEqual(all[1].detailsURL, all[2].detailsURL)
+        XCTAssertNotNil(all[1].detailsURL)
+        XCTAssertNil(all[1].readings[.speed])
+        XCTAssertEqual(all[2].readings[.speed]?.formatted, "181")
+        XCTAssertEqual(all[2].readings[.cost]?.fraction, 0)
+        XCTAssertEqual(all[0].readings[.speed]?.fraction, 0.5)
+        XCTAssertEqual(benchmark.plot?.marks.map(\.id), ["GPT (high)", "GPT (low)"])
+        XCTAssertTrue(benchmark.budgets.contains(0.25))
+        let within = all.filter { $0.fits(budget: 0.25) }
+        XCTAssertEqual(within.map(\.id), ["GPT (high)", "GPT (low)"])
+        XCTAssertEqual(within.first?.readings[.cost]?.fraction, 0.2)
+        XCTAssertEqual(all.filter { $0.fits(budget: nil) }.count, 5)
+        XCTAssertNil(AnalysisBenchmark(charts: [try XCTUnwrap(benchmark.intelligence)]).plot)
+    }
+
+    func testAnalysisPlotScalesToLiveCostsAndSeparatesIdenticalPoints() throws {
+        let scores = (0..<5).map { AnalysisChart.Point(label: "M\($0)", value: 64, detailsURL: nil, color: "") }
+        for price in [0.0, 0.685, 26.54] {
+            let prices = scores.map { AnalysisChart.Point(label: $0.label, value: price, detailsURL: nil, color: "") }
+            let benchmark = AnalysisBenchmark(charts: [.init(id: "intelligence", points: scores), .init(id: "cost", points: prices)])
+            let plot = try XCTUnwrap(benchmark.plot)
+            XCTAssertGreaterThanOrEqual(try XCTUnwrap(plot.costTicks.last), price)
+            XCTAssertTrue(plot.marks.allSatisfy { (0...1).contains($0.x) && (0...1).contains($0.y) })
+            XCTAssertEqual(benchmark.models.first?.readings[.cost]?.fraction, price == 0 ? 0 : 1)
+            let positions = plot.positions(in: CGSize(width: 245, height: 268))
+            XCTAssertEqual(positions.count, 5)
+            for (index, mark) in positions.enumerated() {
+                XCTAssertEqual(mark.anchor, positions[0].anchor)
+                for other in positions.prefix(index) {
+                    XCTAssertGreaterThan(hypot(mark.center.x - other.center.x, mark.center.y - other.center.y), 36)
+                }
+            }
+        }
+    }
+
     func testAnalysisMonochromeColorsAdaptToDarkMode() {
         for source in ["#000000", "#202020", "#404040"] { XCTAssertEqual(analysisColor(source), .primary) }
         XCTAssertEqual(analysisColor("#7F4BF3"), Color(red: 127.0 / 255, green: 75.0 / 255, blue: 243.0 / 255))
@@ -956,7 +1176,7 @@ final class ContractTests: XCTestCase {
         for (label, asset) in [("Claude Opus 5.5 (max)", "arena-anthropic"), ("GPT-6 Astra (max)", "arena-openai"),
                                ("Gemini 4 Argon (high)", "arena-google"), ("DeepSeek V4.1 Flash", "arena-deepseek"),
                                ("Grok 4.7 (xhigh)", "arena-xai"), ("Kimi K2", "arena-moonshot"),
-                               ("GLM-5.3 (max)", "analysis-zai"), ("Muse Spark 1.3", "arena-meta"),
+                               ("GLM-5.3 (max)", "analysis-zai"), ("Muse Spark 1.3", "arena-meta"), ("Qwen4 Max", "arena-alibaba"),
                                ("MiMo-V2.6-Pro", "analysis-xiaomi"), ("Xiaomi model", "analysis-xiaomi")] {
             let point = AnalysisChart.Point(label: label, value: 1, detailsURL: nil, color: "")
             XCTAssertEqual(point.logoAsset, asset)
@@ -964,9 +1184,11 @@ final class ContractTests: XCTestCase {
         }
         XCTAssertNil(AnalysisChart.Point(label: "Unknown model", value: 1, detailsURL: nil, color: "").logoAsset)
         XCTAssertNil(AnalysisChart.Point(label: "NotGPT", value: 1, detailsURL: nil, color: "").logoAsset)
-        XCTAssertEqual(UIImage(named: "arena-openai")?.renderingMode, .alwaysTemplate,
-                       "Monochrome provider logos must adapt to the chart's semantic dark-mode tint")
-        for asset in ["analysis-zai", "analysis-xiaomi"] {
+        for asset in ["arena-openai", "arena-anthropic", "arena-xai"] {
+            XCTAssertEqual(UIImage(named: asset)?.renderingMode, .alwaysTemplate,
+                           "Monochrome provider logos must adapt to the chart's semantic dark-mode tint")
+        }
+        for asset in ["analysis-zai", "analysis-xiaomi", "arena-alibaba"] {
             XCTAssertEqual(UIImage(named: asset)?.renderingMode, .alwaysOriginal,
                            "Multicolor provider logos must preserve their original artwork")
         }
@@ -1127,6 +1349,8 @@ private final class AuthFixtureProtocol: URLProtocol {
         switch url.path {
         case "/api/user/sign-in":
             status = 200; body = "{\"accessToken\":\"\(Self.signInToken)\"}"; delay = 0
+        case "/api/user/overview-settings":
+            status = 200; body = #"{"content":null,"version":null}"#; delay = 0
         case "/api/user/me":
             let isA = request.value(forHTTPHeaderField: "Authorization") == "Bearer fixture-a"
             status = 200; body = isA ? #"{"name":"Account A","email":"a@example.invalid"}"# : #"{"name":"Account B","email":"b@example.invalid"}"#; delay = 0

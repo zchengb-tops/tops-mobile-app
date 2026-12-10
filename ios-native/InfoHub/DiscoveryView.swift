@@ -4,6 +4,7 @@ import UIKit
 
 struct DiscoveryView: View {
     @Environment(AppStore.self) private var store
+    @State private var swipe = ChannelSwipe()
 
     var body: some View {
         @Bindable var store = store
@@ -12,12 +13,12 @@ struct DiscoveryView: View {
             if channels.isEmpty {
                 ContentUnavailableView("开始你的每日阅读", systemImage: "square.stack.3d.up", description: Text("到「订阅」选择感兴趣的频道"))
             } else {
-                ChannelPager(channels: channels, selection: $store.selectedChannel)
+                ChannelPager(channels: channels, selection: $store.selectedChannel, swipe: swipe)
             }
         }
         .toolbar(.hidden, for: .navigationBar)
         .safeAreaInset(edge: .top, spacing: 0) {
-            ChannelRail(channels: channels, selection: $store.selectedChannel)
+            ChannelRail(channels: channels, selection: $store.selectedChannel, swipe: swipe)
         }
         // Apply to the whole inset/page host, not just an individual page.
         .ignoresSafeArea(.container, edges: .bottom)
@@ -28,9 +29,30 @@ struct DiscoveryView: View {
     }
 }
 
+// Only the selection plate observes every scroll sample. The feed and saved selection
+// change once, after the user finishes or cancels the swipe.
+@Observable final class ChannelSwipe {
+    private(set) var page: CGFloat?
+    private(set) var highlightedID: String?
+
+    func update(page: CGFloat, channels: [Channel]) {
+        guard page.isFinite, !channels.isEmpty else { return }
+        let bounded = min(max(page, 0), CGFloat(channels.count - 1))
+        self.page = bounded
+        let id = channels[Int(bounded.rounded())].id
+        if highlightedID != id { highlightedID = id }
+    }
+
+    func reset() {
+        page = nil
+        highlightedID = nil
+    }
+}
+
 private struct ChannelRail: View {
     let channels: [Channel]
     @Binding var selection: String
+    let swipe: ChannelSwipe
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var selectionAnimation: Animation? {
@@ -38,7 +60,7 @@ private struct ChannelRail: View {
     }
 
     var body: some View {
-        let selectedID = channels.first { $0.id == selection }?.id ?? channels.first?.id
+        let selectedID = swipe.highlightedID ?? channels.first { $0.id == selection }?.id ?? channels.first?.id
         HStack(spacing: 0) {
             ScrollViewReader { proxy in
                 ScrollView(.horizontal) {
@@ -63,17 +85,9 @@ private struct ChannelRail: View {
                     }
                     .padding(.horizontal, 4)
                     .backgroundPreferenceValue(ChannelBoundsPreference.self) { bounds in
-                        GeometryReader { geometry in
-                            if let selectedID, let anchor = bounds[selectedID] {
-                                let frame = geometry[anchor]
-                                Capsule().fill(Color.infoHubSelection)
-                                    .padding(.horizontal, 4).padding(.vertical, 3)
-                                    .frame(width: frame.width, height: frame.height)
-                                    .position(x: frame.midX, y: frame.midY)
-                                    .animation(selectionAnimation, value: selectedID)
-                            }
-                        }
-                        .allowsHitTesting(false).accessibilityHidden(true)
+                        ChannelSelectionPlate(channels: channels, bounds: bounds, selectedID: selectedID,
+                                              swipe: swipe, animation: selectionAnimation)
+                            .allowsHitTesting(false).accessibilityHidden(true)
                     }
                 }
                 .scrollIndicators(.hidden)
@@ -94,21 +108,7 @@ private struct ChannelRail: View {
                     if let selectedID { proxy.scrollTo(selectedID) }
                 }
             }
-            Menu {
-                Picker("选择频道", selection: $selection) {
-                    ForEach(channels) { channel in
-                        Label {
-                            Text(channel.title)
-                        } icon: {
-                            if let image = ChannelIcon.menuImage(for: channel) {
-                                Image(uiImage: image).accessibilityHidden(true)
-                            }
-                        }.tag(channel.id)
-                    }
-                }.pickerStyle(.inline)
-            } label: { Image(systemName: "ellipsis").frame(width: 44, height: 44).contentShape(Rectangle()) }
-                .accessibilityLabel("选择频道")
-                .accessibilityIdentifier("channel-menu")
+            ChannelMenu(channels: channels, selection: $selection)
         }
         .padding(4)
         .frame(minHeight: 52)
@@ -117,6 +117,61 @@ private struct ChannelRail: View {
         .glassSurface(in: Capsule())
         .padding(.horizontal, 16).padding(.top, 4).padding(.bottom, 8)
         .zIndex(1)
+    }
+}
+
+private struct ChannelSelectionPlate: View {
+    let channels: [Channel]
+    let bounds: [String: Anchor<CGRect>]
+    let selectedID: String?
+    let swipe: ChannelSwipe
+    let animation: Animation?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        GeometryReader { geometry in
+            if let selectedID, let anchor = bounds[selectedID] {
+                let frame = plateFrame(in: geometry, fallback: geometry[anchor])
+                Capsule().fill(Color.infoHubSelection)
+                    .padding(.horizontal, 4).padding(.vertical, 3)
+                    .frame(width: frame.width, height: frame.height)
+                    .position(x: frame.midX, y: frame.midY)
+                    .animation(swipe.page == nil ? animation : nil, value: selectedID)
+            }
+        }
+    }
+
+    private func plateFrame(in geometry: GeometryProxy, fallback: CGRect) -> CGRect {
+        guard !reduceMotion, let page = swipe.page, page < CGFloat(channels.count - 1) else { return fallback }
+        let index = Int(page)
+        guard let left = bounds[channels[index].id], let right = bounds[channels[index + 1].id] else { return fallback }
+        let start = geometry[left], end = geometry[right]
+        let fraction = page - CGFloat(index)
+        return CGRect(x: start.minX + (end.minX - start.minX) * fraction, y: start.minY,
+                      width: start.width + (end.width - start.width) * fraction, height: start.height)
+    }
+}
+
+private struct ChannelMenu: View {
+    let channels: [Channel]
+    @Binding var selection: String
+
+    var body: some View {
+        Menu {
+            Picker("选择频道", selection: $selection) {
+                ForEach(channels) { channel in
+                    Label {
+                        Text(channel.title)
+                    } icon: {
+                        if let image = ChannelIcon.menuImage(for: channel) {
+                            Image(uiImage: image).accessibilityHidden(true)
+                        }
+                    }.tag(channel.id)
+                }
+            }.pickerStyle(.inline)
+        } label: { Image(systemName: "ellipsis").frame(width: 44, height: 44).contentShape(Rectangle()) }
+            .accessibilityLabel("选择频道")
+            .accessibilityIdentifier("channel-menu")
     }
 }
 
@@ -129,11 +184,13 @@ private enum ChannelBoundsPreference: PreferenceKey {
 
 struct ChannelPager: View {
     let channels: [Channel]
+    let swipe: ChannelSwipe
+    @Environment(\.layoutDirection) private var layoutDirection
     @Binding private var selection: String
     @State private var position: String?
-    @State private var isScrolling = false
-    init(channels: [Channel], selection: Binding<String>) {
+    init(channels: [Channel], selection: Binding<String>, swipe: ChannelSwipe) {
         self.channels = channels; _selection = selection
+        self.swipe = swipe
         _position = State(initialValue: selection.wrappedValue)
     }
     var body: some View {
@@ -144,7 +201,7 @@ struct ChannelPager: View {
                     // Keep each channel's vertical scroll view alive when paging away and back.
                     HStack(spacing: 0) {
                         ForEach(channels) { channel in
-                            ChannelFeed(channel: channel)
+                            ChannelFeed(channel: channel).equatable()
                                 .frame(width: geometry.size.width, height: geometry.size.height)
                                 .accessibilityHidden(channel.id != selection)
                                 .id(channel.id)
@@ -159,32 +216,56 @@ struct ChannelPager: View {
                 // scrollPosition tracks subsequent changes; explicitly restore the initial page after layout.
                 .onAppear { proxy.scrollTo(selection, anchor: .leading) }
                 if #available(iOS 18.0, *) {
-                    pager.onScrollPhaseChange { _, phase in
-                        isScrolling = phase.isScrolling
-                        if phase == .idle { publishSelection(position) }
-                    }
-                } else {
                     pager
+                        .onScrollPhaseChange { _, phase, context in
+                            switch phase {
+                            case .interacting, .decelerating:
+                                swipe.update(page: page(in: context.geometry), channels: channels)
+                            case .idle:
+                                if swipe.page != nil {
+                                    swipe.update(page: page(in: context.geometry), channels: channels)
+                                    publishSelection(swipe.highlightedID)
+                                    swipe.reset()
+                                }
+                            default: break
+                            }
+                        }
+                        .onScrollGeometryChange(for: CGFloat.self) { page(in: $0) } action: { _, page in
+                            if swipe.page != nil { swipe.update(page: page, channels: channels) }
+                        }
+                } else {
+                    pager.onChange(of: position) { _, id in publishSelection(id) }
                 }
               }
             }
         }
         .onChange(of: selection) { _, id in
+            swipe.reset()
             if position != id { position = id }
         }
-        .onChange(of: position) { _, id in
-            if !isScrolling { publishSelection(id) }
+        .onChange(of: channels) { _, _ in
+            swipe.reset()
+            position = selection
         }
+        .onDisappear { swipe.reset() }
+    }
+
+    @available(iOS 18.0, *)
+    private func page(in geometry: ScrollGeometry) -> CGFloat {
+        let width = geometry.containerSize.width
+        guard width > 0 else { return .nan }
+        let offset = geometry.contentOffset.x + geometry.contentInsets.leading
+        return (layoutDirection == .rightToLeft ? geometry.contentSize.width - width - offset : offset) / width
     }
 
     private func publishSelection(_ id: String?) {
-        // Committing while the page is moving also starts the rail animation and updates preferences.
         if let id, id != selection, channels.contains(where: { $0.id == id }) { selection = id }
     }
 }
 
-struct ChannelFeed: View {
+struct ChannelFeed: View, Equatable {
     let channel: Channel
+    nonisolated static func == (lhs: Self, rhs: Self) -> Bool { lhs.channel == rhs.channel }
     @AppStorage private var rssViewMode: String
     init(channel: Channel) {
         self.channel = channel
@@ -200,6 +281,12 @@ struct ChannelFeed: View {
     @State private var rssShowsTime = false
     @StateObject private var scrollController = FeedScrollController()
     private var density: FeedDensity { store.feedDensity }
+    private var readingClearance: CGFloat {
+        if channel.isRSS || channel.code == "featured" { return 116 }
+        // Together with the feed's 24pt inset, clear the 44pt back-to-top button and its 12pt gap.
+        if channel.code == "artificialAnalysis" { return 32 }
+        return channel.code == "stock" ? 0 : 16
+    }
     @ViewBuilder
     var body: some View {
       Group {
@@ -216,7 +303,7 @@ struct ChannelFeed: View {
                 }
                 .coordinateSpace(name: "feed-scroll-\(channel.id)")
                 // The viewport-sized map already budgets for the footer; article-only clearance would create a blank scroll range.
-                .avoidsAppFooter(readingClearance: channel.code == "stock" ? 0 : channel.isRSS ? 116 : 16)
+                .avoidsAppFooter(readingClearance: readingClearance)
                 .background((channel.isRSS && rssViewMode == "card" && colorScheme == .light ? Color(white: 0.975) : Color(uiColor: .systemBackground)).ignoresSafeArea())
                 .refreshable { await store.refresh() }
                 .accessibilityIdentifier("feed-\(channel.id)")
@@ -247,7 +334,9 @@ struct ChannelFeed: View {
                         .accessibilityLabel("回到顶部")
                         .accessibilityIdentifier("back-to-top-\(channel.id)")
                     }
-                    if channel.isRSS {
+                    if channel.code == "featured", !channel.isRSS {
+                        OverviewEditorButton().glassSurface(in: Circle())
+                    } else if channel.isRSS {
                         Button {
                             let visibleItem = scrollController.visibleRSSItemID
                             rssViewMode = rssViewMode == "card" ? "list" : "card"
@@ -270,11 +359,13 @@ struct ChannelFeed: View {
     }
     @ViewBuilder private func feedContent(viewportSize: CGSize) -> some View {
         if channel.code == "featured", !channel.isRSS {
-            FeaturedContent()
+            FeaturedContent(settings: store.overviewSettings)
         } else if channel.code == "github", !channel.isRSS {
             GithubContent()
         } else if channel.code == "artificialAnalysis", !channel.isRSS {
-            AnalysisContent()
+            AnalysisContent {
+                _ = scrollController.scrollToTop(animated: !reduceMotion)
+            }
         } else if channel.code == CodexRadar.code, !channel.isRSS {
             CodexRadarContent()
         } else {
@@ -651,7 +742,7 @@ struct NewsRow: View {
     @ViewBuilder private func articleCopy<Copy: View>(@ViewBuilder _ copy: () -> Copy) -> some View {
         if let source {
             VStack(alignment: .leading, spacing: 0) {
-                Button { store.selectedChannel = source.id } label: {
+                Button { store.openOverviewSource(source) } label: {
                     HStack(spacing: 6) {
                         ChannelIcon(channel: source).frame(width: 15, height: 15)
                         Text(source.title).channelText(11).foregroundStyle(.secondary)

@@ -5,7 +5,7 @@ struct CodexRadarContent: View {
     @Environment(\.colorScheme) private var colorScheme
     @ScaledMetric(relativeTo: .caption2) private var effortColumnWidth = 60.0
 
-    private static let source = NewsItem(raw: .object([
+    fileprivate static let source = NewsItem(raw: .object([
         "title": .string("OpenAI Model Benchmark"),
         "link": .string("https://codex-reset-radar.pages.dev/#stationmaster-round")
     ]), index: 0)
@@ -74,6 +74,24 @@ struct CodexRadarContent: View {
                     .clipShape(.rect(cornerRadius: 8)).accessibilityHidden(true)
             }.frame(minHeight: 44).contentShape(Rectangle())
         }.buttonStyle(.plain).padding(.bottom, 3).accessibilityIdentifier("radar-source")
+    }
+}
+
+struct CodexRadarSummary: View {
+    let radar: CodexRadar
+
+    var body: some View {
+        ForEach(radar.highlights.prefix(6)) { highlight in
+            NavigationLink(value: CodexRadarContent.source) {
+                HStack(spacing: 8) {
+                    Text(highlight.model.title).channelText(14, weight: .medium)
+                    Spacer(minLength: 4)
+                    Text(highlight.effort.uppercased()).channelText(11).foregroundStyle(.secondary)
+                    Text("\(highlight.point.score.formatted()) IQ").channelText(14, weight: .semibold)
+                        .monospacedDigit()
+                }.frame(minHeight: 44).contentShape(Rectangle())
+            }.buttonStyle(.plain).padding(.horizontal, 20)
+        }
     }
 }
 

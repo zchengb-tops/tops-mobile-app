@@ -138,25 +138,29 @@ private struct GithubRow: View {
 
 struct AnalysisContent: View {
     @Environment(AppStore.self) private var store
+    let scrollToTop: () -> Void
     var body: some View {
-        VStack(alignment: .leading, spacing: 18) {
+        VStack(alignment: .leading, spacing: 12) {
             Link(destination: URL(string: "https://artificialanalysis.ai/")!) {
-                HStack(spacing: 16) {
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text("AI Model Benchmark").font(.title2.weight(.semibold)).tracking(-0.5).accessibilityAddTraits(.isHeader)
-                        Text("来自 Artificial Analysis · 智能、速度与成本").font(.footnote).foregroundStyle(.secondary)
-                    }.multilineTextAlignment(.leading).frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                HStack(spacing: 10) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("AI Model Benchmark").channelText(20, weight: .semibold).accessibilityAddTraits(.isHeader)
+                        Text("来自 Artificial Analysis · 智能、速度与成本").channelText(12).foregroundStyle(.secondary)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.85)
                     Image("channel-artificialAnalysis").renderingMode(.original).resizable().scaledToFit()
-                        .frame(width: 56, height: 56).accessibilityHidden(true)
-                }
+                        .frame(width: 36, height: 36).accessibilityHidden(true)
+                }.frame(minHeight: 44).contentShape(Rectangle())
             }.foregroundStyle(.primary).accessibilityIdentifier("analysis-heading")
             if let error = store.channelErrors["artificialAnalysis"] { Text(error).font(.footnote).foregroundStyle(.secondary) }
-            let charts = AnalysisChart.charts(in: store.news["artificialAnalysis"])
-            if charts.isEmpty { ChannelDataState(loading: store.loading) }
-            ForEach(charts) { chart in
-                AnalysisChartView(chart: chart)
+            if store.analysis.models.isEmpty {
+                ChannelDataState(loading: store.loading)
+            } else {
+                AnalysisCostMap(benchmark: store.analysis, scrollToTop: scrollToTop)
             }
-        }.padding(.horizontal, 20).padding(.top, 16)
+        }.padding(.horizontal, 20).padding(.top, 8)
     }
 }
 
@@ -164,68 +168,77 @@ struct AnalysisChartView: View {
     let chart: AnalysisChart
     @Environment(\.newsPath) private var newsPath
     @State private var selection: String?
-    private var points: [AnalysisChart.Point] { chart.points }
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            VStack(alignment: .leading, spacing: 4) {
-                Text(chart.title).font(.headline)
-                Text(chart.subtitle).font(.caption).foregroundStyle(.secondary)
-            }.accessibilityElement(children: .combine).accessibilityAddTraits(.isHeader)
+        let maximum = chart.maximum
+        VStack(alignment: .leading, spacing: 2) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text(chart.title).channelText(15, weight: .semibold).fixedSize()
+                Spacer(minLength: 0)
+                Text(chart.subtitle).channelText(11).foregroundStyle(.secondary).multilineTextAlignment(.trailing)
+            }.frame(minHeight: 22)
+                .accessibilityElement(children: .combine).accessibilityAddTraits(.isHeader)
                 .accessibilityIdentifier("analysis-\(chart.id)-heading")
             LazyVStack(spacing: 0) {
-                ForEach(Array(points.enumerated()), id: \.element.id) { index, point in
-                    pointRow(point, index: index)
+                ForEach(Array(chart.points.enumerated()), id: \.element.id) { index, point in
+                    pointRow(point, index: index, maximum: maximum)
                 }
             }.accessibilityElement(children: .contain)
                 .accessibilityValue(selection ?? "未选择模型")
                 .accessibilityIdentifier("analysis-\(chart.id)-chart")
-        }.padding(.vertical, 8)
+        }
     }
-    private func pointRow(_ point: AnalysisChart.Point, index: Int) -> some View {
-        Button { open(point) } label: {
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: 8) {
-                    modelLabel(point).frame(width: 128, alignment: .leading)
-                    bar(point).frame(minWidth: 48, maxWidth: .infinity)
-                    modelValue(point).frame(minWidth: 44, alignment: .trailing)
+    private func pointRow(_ point: AnalysisChart.Point, index: Int, maximum: Double) -> some View {
+        let color = analysisColor(point.color)
+        return Button { open(point) } label: {
+            HStack(spacing: 8) {
+                Group {
+                    if let asset = point.logoAsset, UIImage(named: asset) != nil {
+                        Image(asset).resizable().scaledToFit().foregroundStyle(color)
+                    } else {
+                        Image(systemName: "cpu").resizable().scaledToFit().foregroundStyle(.secondary)
+                    }
+                }.frame(width: 18, height: 18).accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 5) {
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        modelLabel(point)
+                        Spacer(minLength: 0)
+                        Text(chart.formatted(point.value)).channelText(12, weight: .semibold)
+                            .monospacedDigit().fixedSize()
+                    }
+                    bar(fraction: point.value / maximum, color: color)
                 }
-                VStack(alignment: .leading, spacing: 4) {
-                    HStack(spacing: 8) { modelLabel(point); Spacer(minLength: 0); modelValue(point) }
-                    bar(point)
-                }
-            }.frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).contentShape(Rectangle())
+            }.padding(.vertical, 6).frame(minHeight: 44).contentShape(Rectangle())
         }.buttonStyle(.plain)
             .opacity(selection == nil || selection == point.id ? 1 : 0.75)
             .accessibilityLabel(point.label)
             .accessibilityValue("\(chart.title) \(chart.formatted(point.value))")
             .accessibilityIdentifier("analysis-\(chart.id)-point-\(index)")
     }
-    private func modelLabel(_ point: AnalysisChart.Point) -> some View {
-        HStack(alignment: .center, spacing: 6) {
-            Group {
-                if let asset = point.logoAsset, UIImage(named: asset) != nil {
-                    Image(asset).resizable().scaledToFit().foregroundStyle(analysisColor(point.color))
-                } else { Image(systemName: "cpu").resizable().scaledToFit().foregroundStyle(.secondary) }
-            }.frame(width: 16, height: 16).accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(point.name).channelText(11, weight: .medium, lineHeight: 14)
-                if !point.variant.isEmpty {
-                    Text(point.variant).channelText(10, lineHeight: 12).foregroundStyle(.secondary)
+    @ViewBuilder private func modelLabel(_ point: AnalysisChart.Point) -> some View {
+        let name = Text(point.name).channelText(13, weight: .medium)
+        let variantText = point.variant
+        if variantText.isEmpty {
+            name
+        } else {
+            let variant = Text(variantText).channelText(11).foregroundStyle(.secondary)
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .firstTextBaseline, spacing: 5) {
+                    name
+                    variant
                 }
-            }.fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading)
+                VStack(alignment: .leading, spacing: 1) {
+                    name
+                    variant
+                }
+            }.fixedSize(horizontal: false, vertical: true)
         }
     }
-    private func modelValue(_ point: AnalysisChart.Point) -> some View {
-        Text(chart.formatted(point.value)).font(.caption2.weight(.semibold)).monospacedDigit()
-            .fixedSize(horizontal: true, vertical: false)
-    }
-    private func bar(_ point: AnalysisChart.Point) -> some View {
+    private func bar(fraction: Double, color: Color) -> some View {
         GeometryReader { geometry in
             Capsule().fill(Color.secondary.opacity(0.14)).overlay(alignment: .leading) {
-                Capsule().fill(analysisColor(point.color))
-                    .frame(width: max(0, geometry.size.width) * CGFloat(point.value / chart.maximum))
+                Capsule().fill(color).frame(width: max(0, geometry.size.width) * CGFloat(fraction))
             }
-        }.frame(height: 6).accessibilityHidden(true)
+        }.frame(height: 4).accessibilityHidden(true)
     }
     private func open(_ point: AnalysisChart.Point) {
         selection = point.id
@@ -254,61 +267,89 @@ private struct ChannelDataState: View {
 
 struct FeaturedContent: View {
     @Environment(AppStore.self) private var store
-    private let groups: [[String]] = [
-        ["sina", "zhihu", "stock"],
-        ["sspai", "36kr", "nnGroup", "history"],
-        ["github", "tiobe", "arena", "artificialAnalysis"],
-        ["xiaoyuzhou", "bilibili", "doubanMovie"]
-    ]
-    private var visibleGroups: [[Channel]] {
-        groups.map { codes in codes.compactMap { code in store.enabledChannels.first { !$0.isRSS && $0.code == code } } }
-            + [store.enabledChannels.filter(\.isRSS)]
+    let settings: OverviewSettings
+
+    private struct Group: Identifiable {
+        let id: OverviewSection
+        let channels: [Channel]
     }
-    var body: some View {
-        VStack(alignment: .leading, spacing: 24) {
-            ForEach(Array(visibleGroups.enumerated()), id: \.offset) { _, channels in
-                if !channels.isEmpty { section(channels: channels) }
+
+    private var visibleGroups: [Group] {
+        settings.order.compactMap { section in
+            let channels = settings.visibleChannels(in: section, catalog: store.channels).filter { channel in
+                if !channel.isRSS && channel.code == CodexRadar.code { return store.codexRadar != nil }
+                if !channel.isRSS && channel.code == "artificialAnalysis" { return store.analysis.intelligence != nil }
+                return !items(for: channel).isEmpty
             }
+            return channels.isEmpty ? nil : Group(id: section, channels: channels)
         }
     }
-    private func section(channels: [Channel]) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
-            ForEach(channels) { channel in
-                VStack(alignment: .leading, spacing: 0) {
-                    if !isArticle(channel) {
-                        Button { store.selectedChannel = channel.id } label: {
-                            HStack(spacing: 8) {
-                                ChannelIcon(channel: channel).frame(width: 18, height: 18)
-                                Text(channel.title).font(.subheadline.weight(.medium))
-                                Spacer(minLength: 0)
-                                Image(systemName: "arrow.up.right").font(.caption).foregroundStyle(.secondary)
-                            }.frame(minHeight: 44).contentShape(Rectangle())
-                        }.buttonStyle(.plain).padding(.horizontal, 20)
-                            .accessibilityIdentifier("featured-open-\(channel.id)").accessibilityLabel("查看\(channel.title)频道")
+
+    var body: some View {
+        let groups = visibleGroups
+        if groups.isEmpty {
+            if store.loading {
+                ProgressView("正在汇集资讯…").frame(maxWidth: .infinity, minHeight: 240)
+            } else {
+                ContentUnavailableView("暂无资讯", systemImage: "newspaper", description: Text("下拉刷新或调整总览频道"))
+            }
+        } else {
+            LazyVStack(alignment: .leading, spacing: 0) {
+                ForEach(groups) { group in
+                    if settings.showSectionTitles {
+                        Text(group.id.rawValue).channelText(18, weight: .semibold)
+                            .padding(.horizontal, 20).padding(.top, group.id == groups.first?.id ? 12 : 24)
+                            .padding(.bottom, 6)
                             .accessibilityAddTraits(.isHeader)
                     }
-                    featuredItems(channel)
-                }.padding(.top, channel.id == channels.first?.id || isArticle(channel) ? 0 : 16)
+                    ForEach(group.channels) { channel in
+                        let first = channel.id == group.channels.first?.id
+                        let groupInset: CGFloat = settings.showSectionTitles || group.id == groups.first?.id ? 0 : 24
+                        VStack(alignment: .leading, spacing: 0) {
+                            if !isArticle(channel) { sourceButton(channel) }
+                            featuredItems(channel)
+                        }.padding(.top, first ? groupInset : isArticle(channel) ? 0 : 16)
+                    }
+                }
             }
         }
     }
+
+    private func sourceButton(_ channel: Channel) -> some View {
+        Button { store.openOverviewSource(channel) } label: {
+            HStack(spacing: 8) {
+                ChannelIcon(channel: channel).frame(width: 18, height: 18)
+                Text(channel.title).font(.subheadline.weight(.medium))
+                Spacer(minLength: 0)
+                Image(systemName: "arrow.up.right").font(.caption).foregroundStyle(.secondary)
+            }.frame(minHeight: 44).contentShape(Rectangle())
+        }.buttonStyle(.plain).padding(.horizontal, 20)
+            .accessibilityIdentifier("featured-open-\(channel.id)").accessibilityLabel("查看\(channel.title)频道")
+            .accessibilityAddTraits(.isHeader)
+    }
+
     private func isArticle(_ channel: Channel) -> Bool {
         channel.isRSS || ["sspai", "36kr", "nnGroup"].contains(channel.code)
     }
     private func items(for channel: Channel) -> [NewsItem] {
-        store.items(for: channel).filter {
-            (channel.code != "arena" || $0.properties["section"].text == "rank") &&
-            (channel.code != "xiaoyuzhou" || $0.raw["trendType"].text == "最热榜")
+        let items = store.items(for: channel)
+        guard !channel.isRSS else { return items }
+        switch channel.code {
+        case "arena": return items.filter { $0.properties["section"].text == "rank" }
+        case "xiaoyuzhou": return items.filter { $0.raw["trendType"].text == "最热榜" }
+        default: return items
         }
     }
     @ViewBuilder private func featuredItems(_ channel: Channel) -> some View {
         let items = items(for: channel)
-        if channel.code == "artificialAnalysis", let chart = AnalysisChart.charts(in: store.news["artificialAnalysis"]).first {
-            AnalysisChartView(chart: chart).padding(.horizontal, 20).padding(.vertical, 8)
-        } else if channel.code == "stock", !items.isEmpty {
+        if !channel.isRSS, channel.code == CodexRadar.code, let radar = store.codexRadar {
+            CodexRadarSummary(radar: radar)
+        } else if !channel.isRSS, channel.code == "artificialAnalysis", let chart = store.analysis.intelligence {
+            AnalysisChartView(chart: chart).padding(.horizontal, 20)
+        } else if !channel.isRSS, channel.code == "stock", !items.isEmpty {
             StockMap(items: Array(items.prefix(12)), height: 240).padding(.horizontal, 20)
                 .accessibilityIdentifier("featured-stock-map")
-        } else if channel.code == "tiobe", !items.isEmpty {
+        } else if !channel.isRSS, channel.code == "tiobe", !items.isEmpty {
             TiobeRow(item: nil).padding(.horizontal, 20).padding(.vertical, 12)
                 .accessibilityElement(children: .contain).accessibilityAddTraits(.isHeader)
                 .accessibilityIdentifier("featured-tiobe-header")
@@ -319,16 +360,13 @@ struct FeaturedContent: View {
             }
         } else {
             ForEach(Array(items.prefix(channel.code == "sina" ? 5 : 4))) { item in
-                if channel.code == "github" {
+                if !channel.isRSS && channel.code == "github" {
                     GithubRow(item: item, period: .daily).padding(.horizontal, 20).padding(.vertical, 10)
                 } else {
                     NewsRow(item: item, channel: channel.isRSS ? "rss" : channel.code, density: .standard,
                             source: isArticle(channel) ? channel : nil, isOverview: true)
                 }
             }
-        }
-        if items.isEmpty, channel.code != "artificialAnalysis" {
-            Text(store.loading ? "正在汇集资讯…" : "暂无资讯").font(.caption).foregroundStyle(.secondary).padding(.horizontal, 20).padding(.vertical, 8)
         }
     }
 }

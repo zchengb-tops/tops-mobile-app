@@ -122,6 +122,21 @@ struct CodexRadar {
     let efforts: [String]
     let updatedAt: Date?
 
+    struct Highlight: Identifiable {
+        let model: Model
+        let effort: String
+        let point: Point
+        var id: String { model.id }
+    }
+
+    var highlights: [Highlight] {
+        models.compactMap { model in
+            efforts.compactMap { effort in
+                model.pointsByEffort[effort].map { Highlight(model: model, effort: effort, point: $0) }
+            }.max { $0.point.score < $1.point.score }
+        }.sorted { $0.point.score > $1.point.score }
+    }
+
     init(payload: JSON) {
         var modelOrder: [String] = []
         var reportedEfforts: [String] = []
@@ -246,7 +261,7 @@ struct AnalysisChart: Identifiable {
             let model = name.lowercased()
             let providers = [("claude", "arena-anthropic"), ("gpt", "arena-openai"), ("gemini", "arena-google"),
                              ("deepseek", "arena-deepseek"), ("grok", "arena-xai"), ("kimi", "arena-moonshot"),
-                             ("glm", "analysis-zai"), ("muse", "arena-meta"),
+                             ("glm", "analysis-zai"), ("muse", "arena-meta"), ("qwen", "arena-alibaba"),
                              ("mimo", "analysis-xiaomi"), ("xiaomi", "analysis-xiaomi")]
             return providers.first { model.hasPrefix($0.0) }?.1
         }
@@ -254,13 +269,14 @@ struct AnalysisChart: Identifiable {
     let id: String
     let points: [Point]
     var maximum: Double { let value = points.map(\.value).max() ?? 0; return value > 0 ? value : 1 }
-    var title: String { id == "intelligence" ? "智能指数" : id == "speed" ? "输出速度" : "任务成本" }
+    var title: String { AnalysisMetric(rawValue: id)?.title ?? id }
     var subtitle: String { id == "intelligence" ? "Intelligence Index · 越高越好" : id == "speed" ? "Tokens / second · 越高越好" : "USD / task · 越低越好" }
     func formatted(_ value: Double) -> String {
         id == "cost" ? String(format: "$%.3f", value) : id == "speed" ? String(format: "%.0f", value) : String(format: "%.1f", value)
     }
     static func charts(in payload: JSON) -> [Self] {
-        ["intelligence", "speed", "cost"].compactMap { key in
+        AnalysisMetric.allCases.compactMap { metric in
+            let key = metric.rawValue
             guard let raw = payload["charts"].array.first(where: { $0["key"].text == key }) else { return nil }
             var seen = Set<String>()
             let points = raw["points"].array.compactMap { point -> Point? in

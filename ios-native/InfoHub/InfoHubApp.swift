@@ -18,7 +18,13 @@ import AVFoundation
                 .tint(.primary)
                 .toggleStyle(SwitchToggleStyle(tint: .infoHubSelection))
                 .preferredColorScheme(store.colorScheme)
-                .task { await store.start() }
+                .task {
+                    #if DEBUG
+                    // Hosted unit tests provide their own stores and isolated network sessions.
+                    if ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil { return }
+                    #endif
+                    await store.start()
+                }
         }
     }
 }
@@ -264,13 +270,19 @@ private struct ArtworkSkeleton: View {
 
 struct ChannelIcon: View {
     let channel: Channel
+    private static let menuIcons = NSCache<NSString, UIImage>()
+
     static func menuImage(for channel: Channel) -> UIImage? {
-        guard let image = UIImage(named: channel.assetName) ?? (channel.isRSS ? UIImage(named: "RSSIcon") : UIImage(systemName: channel.symbol)?.withRenderingMode(.alwaysTemplate)) else { return nil }
+        let asset = channel.isRSS ? "RSSIcon" : channel.assetName
+        if let cached = menuIcons.object(forKey: asset as NSString) { return cached }
+        guard let image = UIImage(named: asset) ?? UIImage(systemName: channel.symbol)?.withRenderingMode(.alwaysTemplate) else { return nil }
         // Native menus extract the UIImage, ignoring the SwiftUI icon's frame.
         let size = CGSize(width: 20, height: 20)
-        return UIGraphicsImageRenderer(size: size).image { _ in
+        let icon = UIGraphicsImageRenderer(size: size).image { _ in
             image.draw(in: AVMakeRect(aspectRatio: image.size, insideRect: CGRect(origin: .zero, size: size)))
         }.withRenderingMode(image.renderingMode)
+        menuIcons.setObject(icon, forKey: asset as NSString)
+        return icon
     }
     var body: some View {
         if channel.isRSS {

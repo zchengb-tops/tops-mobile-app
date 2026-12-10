@@ -22,6 +22,9 @@ struct SubscriptionsView: View {
                             }
                             Text(channel.supported ? channel.detail.nilIfEmpty ?? channel.title : "此频道暂未开放 Mobile 版本").channelText(12).foregroundStyle(.secondary).lineLimit(1)
                         }.frame(maxWidth: .infinity, alignment: .leading)
+                        if channel.code == "featured", !channel.isRSS {
+                            OverviewEditorButton().disabled(!channel.enabled)
+                        }
                         Toggle("订阅 \(channel.title)", isOn: Binding(
                             get: { channel.enabled },
                             set: { store.setChannelEnabled($0, id: channel.id) }

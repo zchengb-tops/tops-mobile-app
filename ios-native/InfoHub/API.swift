@@ -4,7 +4,13 @@ import Security
 
 enum APIError: LocalizedError {
     case message(String)
-    var errorDescription: String? { switch self { case .message(let message): return message } }
+    case overviewConflict
+    var errorDescription: String? {
+        switch self {
+        case .message(let message): return message
+        case .overviewConflict: return "云端总览已更新"
+        }
+    }
 }
 
 @MainActor @Observable final class Credential {
@@ -68,7 +74,8 @@ struct API {
         self.baseURL = baseURL ?? URL(string: Bundle.main.object(forInfoDictionaryKey: "APIBaseURL") as? String ?? "https://zchengb.top/api")!
         self.session = session
     }
-    func request(_ path: String, body: JSON? = nil, query: [URLQueryItem] = [], requiredToken: String? = nil) async throws -> JSON {
+    func request(_ path: String, body: JSON? = nil, query: [URLQueryItem] = [], requiredToken: String? = nil,
+                 method: String? = nil) async throws -> JSON {
         #if DEBUG
         // Explicit subscription UI fixtures intercept every request, including writes and cloud sync.
         if let scenario = ProcessInfo.processInfo.environment["INFOHUB_UI_TEST_RSS"],
@@ -79,11 +86,32 @@ struct API {
         var components = URLComponents(url: baseURL.appendingPathComponent(path), resolvingAgainstBaseURL: false)!
         if !query.isEmpty { components.queryItems = query }
         var request = URLRequest(url: components.url!, timeoutInterval: 30)
-        request.httpMethod = body == nil ? "GET" : "POST"
+        request.httpMethod = method ?? (body == nil ? "GET" : "POST")
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         if let body { request.httpBody = try JSONEncoder().encode(body) }
         return try await send(request, path: path, requiredToken: requiredToken)
     }
+
+    func overviewSettings(token: String) async throws -> (settings: OverviewSettings, version: Int)? {
+        let response = try await request("user/overview-settings", requiredToken: token)
+        if response.object["content"] == .null, response.object["version"] == .null { return nil }
+        guard case .number(let rawVersion) = response["version"], let version = Int(exactly: rawVersion), version >= 0 else {
+            throw APIError.message("总览配置版本无效")
+        }
+        let content = try JSONEncoder().encode(response["content"])
+        return (try JSONDecoder().decode(OverviewSettings.self, from: content), version)
+    }
+
+    func uploadOverview(_ settings: OverviewSettings, version: Int?, token: String) async throws {
+        let content = try JSONDecoder().decode(JSON.self, from: JSONEncoder().encode(settings))
+        let body = JSON.object(["content": content, "expectedVersion": version.map { .number(Double($0)) } ?? .null])
+        let response = try await request("user/overview-settings", body: body, requiredToken: token, method: "PUT")
+        guard response["content"] == content, case .number(let rawVersion) = response["version"],
+              let confirmedVersion = Int(exactly: rawVersion), confirmedVersion >= 0 else {
+            throw APIError.message("云端未确认总览配置")
+        }
+    }
+
     func updateUserInfo(name: String, avatar: Data?, requiredToken: String) async throws -> JSON {
         #if DEBUG
         if let scenario = ProcessInfo.processInfo.environment["INFOHUB_UI_TEST_RSS"],
@@ -126,6 +154,7 @@ struct API {
             }
             throw APIError.message("登录已过期，请重新登录")
         }
+        if response.statusCode == 409, path == "user/overview-settings" { throw APIError.overviewConflict }
         guard (200..<300).contains(response.statusCode) else {
             let message = (try? JSONDecoder().decode(JSON.self, from: data))?["message"].text
             throw APIError.message(message?.nilIfEmpty ?? "请求失败（\(response.statusCode)），请稍后重试")

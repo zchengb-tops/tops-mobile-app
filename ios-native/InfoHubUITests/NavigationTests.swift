@@ -1485,6 +1485,88 @@ final class NavigationTests: XCTestCase {
             app.terminate()
         }
     }
+    func testPersonalizeOverviewAndRestoreFromSubscriptions() {
+        let app = XCUIApplication()
+        app.launchEnvironment["INFOHUB_UI_TEST_RSS"] = "success"
+        app.launchEnvironment["INFOHUB_UI_TEST_WEIBO"] = "1"
+        app.launchEnvironment["INFOHUB_UI_TEST_ANALYSIS"] = "1"
+        app.launchEnvironment["INFOHUB_TEST_FAKE_CREDENTIALS"] = "1"
+        app.launchArguments = ["-native.selectedChannel", "featured", "-native.syncEnabled", "NO",
+                               "-native.overview.owner", "fixture-\(UUID().uuidString)"]
+        app.launch()
+
+        let weibo = app.buttons["featured-open-sina"]
+        let edit = app.buttons["overview-edit"]
+        let save = app.buttons["overview-save"]
+        let headlines = app.buttons["overview-expand-热点与市场"]
+        waitUntilHittable(weibo)
+        edit.tap()
+        waitUntilHittable(headlines)
+        XCTAssertFalse(save.isEnabled)
+        app.buttons["overview-visible-热点与市场"].tap()
+        app.buttons["overview-cancel"].tap()
+        waitUntilHittable(weibo)
+
+        edit.tap()
+        waitUntilHittable(headlines)
+        let titles = app.switches["overview-titles"].firstMatch
+        titles.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5)).tap()
+        let technologyRow = app.buttons["overview-expand-开源与技术"]
+        let handle = technologyRow.coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 0.5))
+            .withOffset(CGVector(dx: 24, dy: 0))
+        let first = headlines.coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 0.25))
+        handle.press(forDuration: 0.5, thenDragTo: first)
+        XCTAssertLessThan(technologyRow.frame.minY, headlines.frame.minY)
+        app.buttons["overview-visible-阅读与见闻"].tap()
+        headlines.tap()
+        let source = app.buttons["overview-channel-sina"]
+        waitUntilHittable(source)
+        source.tap()
+        XCTAssertFalse(source.isSelected)
+        capture(app, "Overview-editor")
+        app.buttons["overview-toggle-preview"].tap()
+        let technology = app.staticTexts["开源与技术"].firstMatch
+        let preview = app.scrollViews["overview-preview"]
+        XCTAssertTrue(preview.staticTexts["开源与技术"].waitForExistence(timeout: 5))
+        XCTAssertFalse(preview.buttons["featured-open-sina"].exists)
+        capture(app, "Overview-preview")
+        save.tap()
+        waitUntilHittable(edit)
+        XCTAssertTrue(technology.exists)
+        XCTAssertFalse(weibo.exists)
+        XCTAssertTrue(app.buttons["tab-sina"].exists, "Overview edits must preserve channel subscriptions")
+
+        app.terminate()
+        app.launch()
+        waitUntilHittable(app.buttons["featured-open-artificialAnalysis"])
+        XCTAssertFalse(weibo.exists)
+        XCTAssertTrue(technology.exists)
+        capture(app, "Overview-saved")
+        app.buttons["nav-1"].tap()
+        waitUntilHittable(edit)
+        edit.tap()
+        waitUntilHittable(headlines)
+        XCTAssertLessThan(technologyRow.frame.minY, headlines.frame.minY)
+        app.buttons["overview-reset"].tap()
+        XCTAssertGreaterThan(technologyRow.frame.minY, headlines.frame.minY)
+        save.tap()
+        app.buttons["nav-0"].tap()
+        waitUntilHittable(weibo)
+        XCTAssertFalse(technology.exists)
+    }
+
+    // Overview creates a channel's rows when the user reaches that part of the feed.
+    private func loadOverviewRow(_ row: XCUIElement, in app: XCUIApplication, goingBack: Bool = false) {
+        let feed = app.scrollViews["feed-featured"]
+        for _ in 0..<20 {
+            if row.exists { return }
+            let start = feed.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: goingBack ? 0.3 : 0.7))
+            let end = feed.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: goingBack ? 0.7 : 0.3))
+            start.press(forDuration: 0.05, thenDragTo: end, withVelocity: .default, thenHoldForDuration: 0.15)
+        }
+        XCTAssertTrue(row.exists)
+    }
+
     func testFeaturedStartsWithChannelsWithoutRepeatedHeadings() {
         let app = XCUIApplication()
         for (appearance, accessibility) in [("light", false), ("dark", false), ("dark", true)] {
@@ -1499,8 +1581,12 @@ final class NavigationTests: XCTestCase {
             if appearance == "light" {
                 for prefix in ["sina-title-", "zhihu-title-", "sspai-title-", "github-title-daily-"] {
                     let rows = app.staticTexts.matching(NSPredicate(format: "identifier BEGINSWITH %@", prefix))
+                    loadOverviewRow(rows.firstMatch, in: app)
                     XCTAssertEqual(rows.count, prefix == "sina-title-" ? 5 : 4, "Keep the configured live preview count: \(prefix)")
                 }
+                let back = app.buttons["back-to-top-featured"]
+                if back.exists { back.tap() }
+                waitUntilHittable(first)
             }
             for title in ["InfoHub", "/ 总览", "热点与市场", "阅读与见闻", "开源与技术", "影音生活", "我的订阅"] {
                 XCTAssertFalse(app.staticTexts[title].exists, "Remove repeated page and group headings")
@@ -1542,8 +1628,8 @@ final class NavigationTests: XCTestCase {
             waitUntilHittable(app.buttons["news-sina-0"].firstMatch)
             if !accessibility {
                 XCTAssertEqual(app.buttons["news-sina-1"].firstMatch.frame.minY - app.buttons["news-sina-0"].firstMatch.frame.maxY,
-                               8, accuracy: 1,
-                               "The complete channel keeps its existing standard padding")
+                               4, accuracy: 1,
+                               "Adjacent Weibo rows have 2pt of padding on each side")
             }
             XCTAssertTrue(app.buttons["tab-sina"].isSelected, "Keep each channel's direct entry")
             XCTAssertTrue(app.staticTexts["sina-title-5"].exists, "Do not limit the complete channel feed to five items")
@@ -1566,8 +1652,9 @@ final class NavigationTests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments = ["-native.appearance", "light", "-native.selectedChannel", "featured", "-native.readingSize", "large"]
         app.launch()
-        XCTAssertTrue(app.buttons["featured-source-sspai-0"].waitForExistence(timeout: 15))
+        waitUntilHittable(app.buttons["featured-open-sina"])
         for channel in ["sspai", "36kr", "nnGroup"] {
+            loadOverviewRow(app.buttons["featured-source-\(channel)-0"], in: app)
             for index in 0..<4 {
                 let cover = app.buttons["featured-cover-\(channel)-\(index)"]
                 // NN/g can publish text-only items; don't manufacture an image for those rows.
@@ -1631,8 +1718,9 @@ final class NavigationTests: XCTestCase {
             if accessibility { app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"] }
             app.launch()
             let source = app.buttons["featured-source-sspai-0"]
-            XCTAssertTrue(source.waitForExistence(timeout: 15))
+            waitUntilHittable(app.buttons["featured-open-sina"])
             for channel in ["sspai", "36kr", "nnGroup"] {
+                loadOverviewRow(app.buttons["featured-source-\(channel)-0"], in: app)
                 XCTAssertFalse(app.buttons["featured-open-\(channel)"].exists, "Article sources belong inside rows, not separate channel headers")
                 XCTAssertEqual(app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "featured-source-\(channel)-")).count, 4)
                 XCTAssertEqual(app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH %@", "\(channel)-summary-")).count, 0,
@@ -1640,6 +1728,7 @@ final class NavigationTests: XCTestCase {
             }
             let last = app.buttons.containing(.staticText, identifier: "sspai-title-3").firstMatch
             let next = app.buttons["featured-source-36kr-0"]
+            loadOverviewRow(last, in: app, goingBack: true)
             XCTAssertTrue(last.exists && next.exists)
             let nextCover = app.buttons["featured-cover-36kr-0"]
             let lastCover = app.buttons["featured-cover-sspai-3"]
@@ -1652,6 +1741,7 @@ final class NavigationTests: XCTestCase {
             let railBottom = app.buttons["channel-menu"].frame.maxY
             let footerTop = app.buttons["mini-player"].exists ? app.buttons["mini-player"].frame.minY : app.buttons["nav-0"].frame.minY
             let market = app.buttons["featured-open-stock"]
+            loadOverviewRow(market, in: app, goingBack: true)
             for _ in 0..<40 {
                 if market.isHittable && market.frame.minY >= railBottom + 4 && market.frame.maxY + 240 <= footerTop - 4 { break }
                 if market.frame.minY < railBottom + 4 { feed.swipeDown(velocity: .slow) }
@@ -1672,10 +1762,12 @@ final class NavigationTests: XCTestCase {
             XCTAssertEqual(source.label, "查看少数派频道")
             for channel in ["sspai", "36kr", "nnGroup"] {
                 let badge = app.buttons["featured-source-\(channel)-0"]
+                loadOverviewRow(badge, in: app)
                 let title = app.staticTexts["\(channel)-title-0"].firstMatch
                 XCTAssertEqual(badge.frame.minX, title.frame.minX, accuracy: 1, "The source belongs in the headline column")
                 XCTAssertLessThanOrEqual(badge.frame.maxY, title.frame.minY + 1, "Place the source above its headline, as in the extension")
             }
+            loadOverviewRow(next, in: app, goingBack: true)
             for index in 0..<4 {
                 let metadata = app.descendants(matching: .any).matching(identifier: "36kr-metadata-\(index)").firstMatch
                 XCTAssertTrue(metadata.exists)
@@ -1684,6 +1776,7 @@ final class NavigationTests: XCTestCase {
             }
             if !accessibility {
                 for channel in ["sspai", "36kr"] {
+                    loadOverviewRow(app.buttons["featured-source-\(channel)-0"], in: app, goingBack: channel == "sspai")
                     for index in 0..<4 {
                         let badge = app.buttons["featured-source-\(channel)-\(index)"]
                         let cover = app.buttons["featured-cover-\(channel)-\(index)"]
@@ -1695,6 +1788,15 @@ final class NavigationTests: XCTestCase {
                         XCTAssertEqual(cover.frame.height, 140 / 1.5, accuracy: 1,
                                        "The cover must not expand with its text column")
                     }
+                }
+            }
+            if !source.isHittable {
+                app.buttons["back-to-top-featured"].tap()
+                waitUntilHittable(app.buttons["featured-open-sina"])
+                loadOverviewRow(source, in: app)
+                for _ in 0..<10 {
+                    if source.isHittable && source.frame.maxY <= footerTop - 160 { break }
+                    feed.swipeUp(velocity: .slow)
                 }
             }
             capture(app, "Featured-integrated-articles-\(appearance)-\(accessibility ? "accessibility" : "standard")")
@@ -1735,7 +1837,8 @@ final class NavigationTests: XCTestCase {
             app.launch()
             let feed = app.scrollViews["feed-featured"]
             let source = app.buttons["featured-open-tiobe"]
-            XCTAssertTrue(source.waitForExistence(timeout: 15))
+            waitUntilHittable(app.buttons["featured-open-sina"])
+            loadOverviewRow(source, in: app)
             let header = app.descendants(matching: .any).matching(identifier: "featured-tiobe-header").firstMatch
             let first = app.buttons["featured-tiobe-0"].firstMatch
             let fifth = app.buttons["featured-tiobe-4"].firstMatch
@@ -1809,25 +1912,22 @@ final class NavigationTests: XCTestCase {
             XCTAssertFalse(app.buttons["AI News"].exists)
             channelMenuItem(app, channel: "artificialAnalysis").tap()
             XCTAssertTrue(app.descendants(matching: .any)["analysis-intelligence-heading"].waitForExistence(timeout: 15))
-            let plot = app.descendants(matching: .any)["analysis-intelligence-chart"].firstMatch
-            waitUntilHittable(plot)
-            XCTAssertTrue(plot.exists)
-            XCTAssertFalse(app.buttons["analysis-intelligence-detail"].exists)
-            XCTAssertFalse(app.staticTexts["点选柱形查看详情 · 横向滑动查看更多"].exists)
+            let plot = app.descendants(matching: .any)["analysis-cost-map"].firstMatch
+            XCTAssertTrue(plot.waitForExistence(timeout: 15))
+            let marker = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'analysis-marker-'")).firstMatch
+            waitUntilHittable(marker)
+            marker.tap()
+            XCTAssertEqual(app.buttons["analysis-selected"].label, marker.label)
             capture(app, "AI-Analysis-\(appearance)")
-            let firstModel = openAnalysisModel(app, plot: plot)
-            capture(app, "AI-Analysis-\(appearance)-selected")
+            openCostMapSource(app, snapshot: "AI-Analysis-details-\(appearance)")
             let feed = app.scrollViews["feed-artificialAnalysis"]
-            let laterModel = app.buttons["analysis-intelligence-point-4"].firstMatch
-            for _ in 0..<8 where !laterModel.isHittable { feed.swipeUp() }
-            XCTAssertNotEqual(openAnalysisModel(app, plot: plot, index: 4), firstModel)
-            capture(app, "AI-Analysis-\(appearance)-scrolled")
-            for _ in 0..<16 where !app.descendants(matching: .any)["analysis-cost-heading"].isHittable { feed.swipeUp() }
-            XCTAssertTrue(app.descendants(matching: .any)["analysis-cost-heading"].exists)
-            capture(app, "AI-Analysis-\(appearance)-cost")
-            let costPoints = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'analysis-cost-point-'"))
-            scrollToEnd(feed) { costPoints.allElementsBoundByIndex.last ?? costPoints.firstMatch }
-            assertAboveFooter(costPoints.allElementsBoundByIndex.last ?? costPoints.firstMatch, in: app, name: "AI-Analysis-\(appearance)-bottom")
+            let rows = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'analysis-row-'"))
+            scrollToEnd(feed) { rows.allElementsBoundByIndex.last ?? rows.firstMatch }
+            let last = rows.allElementsBoundByIndex.last ?? rows.firstMatch
+            assertAboveFooter(last, in: app, name: "AI-Analysis-\(appearance)-bottom")
+            last.tap()
+            waitUntilHittable(app.buttons["analysis-selected"])
+            XCTAssertEqual(app.buttons["analysis-selected"].label, last.label)
             app.buttons["channel-menu"].tap()
             channelMenuItem(app, channel: "featured").tap()
             waitUntilHittable(app.buttons["featured-open-sina"])
@@ -1933,22 +2033,24 @@ final class NavigationTests: XCTestCase {
         app.launchArguments = ["-native.appearance", "dark", "-native.selectedChannel", "artificialAnalysis", "-native.readingSize", "system",
                                "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"]
         app.launch()
-        let plot = app.descendants(matching: .any)["analysis-intelligence-chart"].firstMatch
+        let plot = app.descendants(matching: .any)["analysis-cost-map"].firstMatch
         XCTAssertTrue(plot.waitForExistence(timeout: 15))
         let analysisFeed = app.scrollViews["feed-artificialAnalysis"]
-        let firstPoint = app.buttons["analysis-intelligence-point-0"].firstMatch
+        let firstPoint = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'analysis-marker-'")).firstMatch
         let footerTop = app.buttons["mini-player"].exists ? app.buttons["mini-player"].frame.minY : app.buttons["nav-0"].frame.minY
         for _ in 0..<8 where !firstPoint.isHittable || firstPoint.frame.maxY > footerTop - 18 { analysisFeed.swipeUp() }
         waitUntilHittable(firstPoint)
         XCTAssertLessThanOrEqual(firstPoint.frame.maxX, app.frame.maxX - 16)
         XCTAssertGreaterThanOrEqual(firstPoint.frame.height, 44)
         XCTAssertLessThanOrEqual(firstPoint.frame.maxY, footerTop - 18)
-        XCTAssertFalse(app.buttons["analysis-intelligence-detail"].exists)
+        firstPoint.tap()
+        XCTAssertEqual(app.buttons["analysis-selected"].label, firstPoint.label)
         capture(app, "AI-Analysis-accessibility-icons")
-        openAnalysisModel(app, plot: plot)
+        openCostMapSource(app, snapshot: "AI-Analysis-details-accessibility")
         XCTAssertTrue(app.buttons["tab-artificialAnalysis"].isSelected)
     }
-    func testAnalysisVerticalChartsKeepChannelPagingAndModelActions() {
+
+    func testAnalysisCostMapSelectionBudgetPagingAndModelActions() {
         let app = XCUIApplication()
         app.launchEnvironment["INFOHUB_UI_TEST_RSS"] = "success"
         app.launchEnvironment["INFOHUB_UI_TEST_ANALYSIS"] = "1"
@@ -1958,50 +2060,82 @@ final class NavigationTests: XCTestCase {
                                    "-native.readingSize", readingSize, "-native.syncEnabled", "NO"]
             app.launch()
             let feed = app.scrollViews["feed-artificialAnalysis"]
-            let plot = app.descendants(matching: .any)["analysis-intelligence-chart"].firstMatch
-            let first = app.buttons["analysis-intelligence-point-0"].firstMatch
-            let second = app.buttons["analysis-intelligence-point-1"].firstMatch
-            waitUntilHittable(first)
-            waitUntilHittable(second)
+            let plot = app.descendants(matching: .any)["analysis-cost-map"].firstMatch
+            let first = app.buttons["analysis-marker-0"].firstMatch
+            let third = app.buttons["analysis-marker-2"].firstMatch
+            let card = app.buttons["analysis-selected"]
+            waitUntilHittable(third)
             let heading = app.descendants(matching: .any)["analysis-heading"].firstMatch
             let chartHeading = app.descendants(matching: .any)["analysis-intelligence-heading"].firstMatch
             XCTAssertEqual(chartHeading.frame.minX, heading.frame.minX, accuracy: 1)
-            XCTAssertEqual(first.frame.minX, heading.frame.minX, accuracy: 1)
             XCTAssertEqual(first.label, "Claude Opus 5.5 (max with fallback)")
             XCTAssertTrue((first.value as? String ?? "").contains("70.0"))
             XCTAssertGreaterThanOrEqual(first.frame.height, 44)
-            XCTAssertLessThanOrEqual(first.frame.maxX, app.frame.maxX - 16)
-            XCTAssertGreaterThan(second.frame.minY, first.frame.minY)
-            XCTAssertLessThanOrEqual(second.frame.minY - first.frame.maxY, 4)
-            capture(app, "AI-Analysis-vertical-\(appearance)")
+            XCTAssertTrue(first.isSelected)
+            third.tap()
+            XCTAssertEqual(card.label, "Gemini 4 Carbon (high)")
+            XCTAssertTrue(third.isSelected)
+            capture(app, "AI-Analysis-map-\(appearance)")
 
-            let selected = openAnalysisModel(app, plot: plot)
-            let start = first.coordinate(withNormalizedOffset: CGVector(dx: 0.15, dy: 0.5))
-            let end = first.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5))
+            let start = plot.coordinate(withNormalizedOffset: CGVector(dx: 0.15, dy: 0.5))
+            let end = plot.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5))
             start.press(forDuration: 0.05, thenDragTo: end)
             let analysisTab = app.buttons["tab-artificialAnalysis"]
             let switched = XCTNSPredicateExpectation(predicate: NSPredicate(format: "selected == false"), object: analysisTab)
             XCTAssertEqual(XCTWaiter.wait(for: [switched], timeout: 5), .completed,
-                           "A horizontal swipe beginning on a chart row must switch channels")
-            app.buttons["tab-artificialAnalysis"].tap()
+                           "A horizontal swipe beginning on the plot must switch channels")
+            analysisTab.tap()
             waitUntilHittable(first)
-            XCTAssertEqual(plot.value as? String, selected)
+            XCTAssertEqual(card.label, third.label)
 
-            let later = app.buttons["analysis-intelligence-point-6"].firstMatch
-            for _ in 0..<8 where !later.isHittable { feed.swipeUp() }
-            waitUntilHittable(later)
-            XCTAssertEqual(later.label, "Extra Model (preview)")
-            let zai = app.buttons["analysis-intelligence-point-7"].firstMatch
-            let xiaomi = app.buttons["analysis-intelligence-point-8"].firstMatch
-            waitUntilHittable(zai); waitUntilHittable(xiaomi)
-            XCTAssertEqual(zai.label, "GLM-5.3 (max)")
-            XCTAssertEqual(xiaomi.label, "MiMo-V2.6-Pro")
-            capture(app, "AI-Analysis-provider-logos-\(appearance)")
-            let last = app.buttons["analysis-cost-point-8"].firstMatch
+            let menu = app.buttons["analysis-budget"]
+            menu.tap()
+            app.buttons["每次 ≤ $0.25"].tap()
+            XCTAssertTrue(first.isSelected)
+            XCTAssertFalse(third.isEnabled)
+            XCTAssertEqual(card.label, first.label)
+            XCTAssertTrue(app.buttons["analysis-row-1"].exists)
+            XCTAssertFalse(app.buttons["analysis-row-2"].exists)
+            capture(app, "AI-Analysis-budget-\(appearance)")
+            menu.tap()
+            app.buttons["不限预算"].tap()
+            XCTAssertTrue(third.isEnabled)
+            XCTAssertEqual(card.label, first.label, "Raising the limit keeps the current model selected")
+
+            let last = app.buttons["analysis-row-8"].firstMatch
             scrollToEnd(feed) { last }
-            assertAboveFooter(last, in: app, name: "AI-Analysis-vertical-\(appearance)-bottom")
+            assertAboveFooter(last, in: app, name: "AI-Analysis-table-\(appearance)")
+            XCTAssertEqual(app.buttons["analysis-row-7"].label, "GLM-5.3 (max)")
+            XCTAssertEqual(last.label, "MiMo-V2.6-Pro")
+            let backToTop = app.buttons["back-to-top-artificialAnalysis"]
+            if backToTop.exists {
+                XCTAssertLessThanOrEqual(last.frame.maxY, backToTop.frame.minY + 1, "Keep the final row clear of the scroll button")
+            }
+            let later = app.buttons["analysis-row-6"]
+            later.tap()
+            waitUntilHittable(first)
+            XCTAssertTrue(later.isSelected)
+            XCTAssertEqual(card.label, "Extra Model (preview)")
+            openCostMapSource(app, snapshot: "AI-Analysis-details-preview-\(appearance)")
             app.terminate()
         }
+    }
+
+    private func openCostMapSource(_ app: XCUIApplication, snapshot: String) {
+        let card = app.buttons["analysis-selected"]
+        waitUntilHittable(card)
+        let model = card.label
+        card.tap()
+        let source = app.buttons["analysis-source"]
+        waitUntilHittable(source)
+        XCTAssertTrue(app.buttons["analysis-close"].isHittable)
+        capture(app, snapshot)
+        source.tap()
+        XCTAssertTrue(app.buttons["reader-share"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["nav-0"].exists)
+        app.navigationBars.buttons.firstMatch.tap()
+        waitUntilHittable(card)
+        XCTAssertEqual(card.label, model)
     }
     @discardableResult private func openAnalysisModel(_ app: XCUIApplication, plot: XCUIElement, index: Int = 0) -> String {
         let point = app.buttons["analysis-intelligence-point-\(index)"].firstMatch

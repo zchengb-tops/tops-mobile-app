@@ -19,7 +19,7 @@
 - [InfoHub/AppStore.swift](./InfoHub/AppStore.swift) 是 `@MainActor @Observable` 狀態與用例入口：載入新聞、RSS、偏好、登入及雲端同步。
 - [InfoHub/API.swift](./InfoHub/API.swift) 集中 URLSession、HTTP／解碼錯誤、401 與 Keychain；新增端點沿用 API，不在 View 複製認證與 HTTP 流程。
 - [InfoHub/Models.swift](./InfoHub/Models.swift) 放 JSON、Channel、NewsItem、頻道合併與純計算。保留 `Channel.raw` 未知欄位及識別碼語義，不能為簡化模型破壞跨端同步。
-- [InfoHub/DiscoveryView.swift](./InfoHub/DiscoveryView.swift) 管頻道與榜單呈現；[InfoHub/ChannelOverview.swift](./InfoHub/ChannelOverview.swift) 管頻道縮覽互動。閱讀器在 [InfoHub/ReaderView.swift](./InfoHub/ReaderView.swift)，訂閱與帳戶分別在 SubscriptionsView／SettingsView。
+- [InfoHub/DiscoveryView.swift](./InfoHub/DiscoveryView.swift) 管頻道切換與榜單呈現。[InfoHub/OverviewEditor.swift](./InfoHub/OverviewEditor.swift) 編輯總覽，[InfoHub/OverviewSettings.swift](./InfoHub/OverviewSettings.swift) 管區塊、來源及帳戶同步。閱讀器在 [InfoHub/ReaderView.swift](./InfoHub/ReaderView.swift)，訂閱與帳戶分別在 SubscriptionsView／SettingsView。
 - [InfoHub/PodcastPlayer.swift](./InfoHub/PodcastPlayer.swift) 擁有 AVPlayer、進度保存、音訊中斷與鎖屏命令；mini／full player 共用它，不另建播放器實例。
 - UserDefaults 保存 `native.*` 偏好，新聞快取在 Application Support；RN 的 MMKV 不會自動遷入。資料遷移需明確設計，不能把可啟動視為升級相容。
 - 新頻道同時檢查 Models 的支援集合／合併、AppStore 載入、View 呈現與圖示資源。保留順序、停用選擇、RSS 和未知欄位；特殊端點失敗保留最後成功資料。

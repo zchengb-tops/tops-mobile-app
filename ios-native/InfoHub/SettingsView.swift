@@ -386,7 +386,7 @@ private struct SubscriptionSyncView: View {
                     Text("登录后可上传和恢复订阅。").font(.subheadline).foregroundStyle(.secondary)
                 }
                 SettingsSection("同步设置") {
-                    Toggle(isOn: $store.syncEnabled) { SettingsLabel("自动上传订阅改动", symbol: "arrow.triangle.2.circlepath") }
+                    Toggle(isOn: $store.syncEnabled) { SettingsLabel("自动同步订阅与总览", symbol: "arrow.triangle.2.circlepath") }
                         .disabled(!store.loggedIn || syncing).frame(minHeight: 52).accessibilityIdentifier("sync-auto-upload")
                     Divider()
                     Button { Task { syncing = true; await store.sync(download: false); syncing = false } } label: {

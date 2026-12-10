@@ -10,9 +10,16 @@ enum FeedDensity: String, CaseIterable, Identifiable {
 
 @MainActor @Observable final class AppStore {
     var channels: [Channel] = []
-    var news: JSON = .object([:])
+    var news: JSON = .object([:]) {
+        didSet { newsItems.removeAll(keepingCapacity: true) }
+    }
     private(set) var codexRadar: CodexRadar?
-    var rss: JSON = .object([:])
+    private(set) var analysis = AnalysisBenchmark(charts: [])
+    var rss: JSON = .object([:]) {
+        didSet { rssItems.removeAll(keepingCapacity: true) }
+    }
+    @ObservationIgnored private var newsItems: [String: [NewsItem]] = [:]
+    @ObservationIgnored private var rssItems: [String: [NewsItem]] = [:]
     var loading = false
     var channelErrors: [String: String] = [:]
     var error: String?
@@ -23,7 +30,9 @@ enum FeedDensity: String, CaseIterable, Identifiable {
     var userInfo: JSON?
     var loggedIn: Bool { Credential.shared.isLoggedIn }
     var selectedChannel = UserDefaults.standard.string(forKey: "native.selectedChannel") ?? "sina" {
-        didSet { UserDefaults.standard.set(selectedChannel, forKey: "native.selectedChannel") }
+        didSet {
+            if selectedChannel != oldValue { UserDefaults.standard.set(selectedChannel, forKey: "native.selectedChannel") }
+        }
     }
     var appearance = UserDefaults.standard.string(forKey: "native.appearance") ?? "system" {
         didSet { UserDefaults.standard.set(appearance, forKey: "native.appearance") }
@@ -32,8 +41,12 @@ enum FeedDensity: String, CaseIterable, Identifiable {
         didSet { UserDefaults.standard.set(readingSize, forKey: "native.readingSize") }
     }
     let feedDensity: FeedDensity = .standard
+    let overview: OverviewPreferences
     var syncEnabled = UserDefaults.standard.bool(forKey: "native.syncEnabled") {
-        didSet { UserDefaults.standard.set(syncEnabled, forKey: "native.syncEnabled") }
+        didSet {
+            UserDefaults.standard.set(syncEnabled, forKey: "native.syncEnabled")
+            syncOverview()
+        }
     }
     var lastSync = UserDefaults.standard.string(forKey: "native.lastSync") ?? "尚未同步"
     let api: API
@@ -44,13 +57,15 @@ enum FeedDensity: String, CaseIterable, Identifiable {
     var current: Channel? { enabledChannels.first { $0.id == selectedChannel } ?? enabledChannels.first }
     var colorScheme: ColorScheme? { appearance == "system" ? nil : appearance == "dark" ? .dark : .light }
 
-    init(api: API = API()) {
+    init(api: API = API(), overviewDefaults: UserDefaults = .standard) {
         self.api = api
+        overview = OverviewPreferences(defaults: overviewDefaults)
         if let data = UserDefaults.standard.data(forKey: "native.channels"), let raw = try? JSONDecoder().decode([JSON].self, from: data) { channels = raw.map(Channel.init) }
         if let data = try? Data(contentsOf: cacheURL), let cached = try? JSONDecoder().decode(JSON.self, from: data) {
             news = cached["news"]; rss = cached["rss"]
             let cachedRadar = CodexRadar(payload: news[CodexRadar.code])
             if !cachedRadar.models.isEmpty { codexRadar = cachedRadar }
+            analysis = AnalysisBenchmark(charts: AnalysisChart.charts(in: news["artificialAnalysis"]))
         }
         if !channels.isEmpty { channels = Channel.mobileCatalog(existing: channels, remote: []) }
         #if DEBUG
@@ -90,7 +105,7 @@ enum FeedDensity: String, CaseIterable, Identifiable {
         let results = await (normal, github, analysis)
         if case .success(let payload) = results.0 {
             // Special channels use separate endpoints and keep their last good payload on failure.
-            for (key, value) in payload.object { news[key] = value }
+            news = .object(news.object.merging(payload.object) { _, updated in updated })
         } else if case .failure(let failure) = results.0 { error = failure.localizedDescription }
         applyChannelResult(results.1, code: "github")
         applyChannelResult(results.2, code: "artificialAnalysis")
@@ -98,9 +113,12 @@ enum FeedDensity: String, CaseIterable, Identifiable {
         if let radarResult = await radar { applyChannelResult(radarResult, code: CodexRadar.code) }
         await refreshRSS()
         do {
-            try FileManager.default.createDirectory(at: cacheURL.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try JSONEncoder().encode(JSON.object(["news": news, "rss": rss])).write(to: cacheURL, options: .atomic)
+            try await Self.writeCache(.object(["news": news, "rss": rss]), to: cacheURL)
         } catch { self.error = error.localizedDescription }
+    }
+    private nonisolated static func writeCache(_ payload: JSON, to url: URL) async throws {
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try JSONEncoder().encode(payload).write(to: url, options: .atomic)
     }
     private func fetchNews(_ path: String) async -> Result<JSON, Error> {
         do { return .success(try await api.request(path)) } catch { return .failure(error) }
@@ -129,7 +147,9 @@ enum FeedDensity: String, CaseIterable, Identifiable {
                 codexRadar = benchmark
                 news[code] = payload; channelErrors[code] = nil
             } else {
-                guard !AnalysisChart.charts(in: payload).isEmpty else { throw APIError.message("AI Analysis 榜单暂时不可用，下拉重试") }
+                let charts = AnalysisChart.charts(in: payload)
+                guard !charts.isEmpty else { throw APIError.message("AI Analysis 榜单暂时不可用，下拉重试") }
+                analysis = AnalysisBenchmark(charts: charts)
                 news[code] = payload; channelErrors[code] = nil
             }
         } catch { channelErrors[code] = error.localizedDescription }
@@ -139,14 +159,50 @@ enum FeedDensity: String, CaseIterable, Identifiable {
         guard !urls.isEmpty else { return }
         do {
             let result = try await api.request("rss-news", body: .object(["rssUrls": .array(urls)]))
-            for feed in result.array { rss[feed["rssUrl"].text] = feed }
+            var updated = rss.object
+            for feed in result.array { updated[feed["rssUrl"].text] = feed }
+            rss = .object(updated)
         } catch { self.error = error.localizedDescription }
     }
     func items(for channel: Channel) -> [NewsItem] {
-        if channel.code == "github", !channel.isRSS { return GithubPeriod.daily.items(in: news["github"]) }
-        if channel.code == ApplePodcasts.code, !channel.isRSS { return ApplePodcasts.episodes(in: news[ApplePodcasts.code]) }
-        let rows = channel.isRSS ? rss[channel.rssURL]["items"].array : news[channel.code].array
-        return rows.enumerated().map { NewsItem(raw: $0.element, index: $0.offset) }
+        // Read the observable payload even on a hit, so mounted feeds still react to refreshes.
+        if channel.isRSS {
+            let url = channel.rssURL
+            let feed = rss[url]
+            if let items = rssItems[url] { return items }
+            let items = feed["items"].array.enumerated().map { NewsItem(raw: $0.element, index: $0.offset) }
+            rssItems[url] = items
+            return items
+        }
+        let code = channel.code
+        let payload = news[code]
+        if let items = newsItems[code] { return items }
+        let items: [NewsItem]
+        switch code {
+        case "github": items = GithubPeriod.daily.items(in: payload)
+        case ApplePodcasts.code: items = ApplePodcasts.episodes(in: payload)
+        default: items = payload.array.enumerated().map { NewsItem(raw: $0.element, index: $0.offset) }
+        }
+        newsItems[code] = items
+        return items
+    }
+    var overviewSettings: OverviewSettings {
+        overview.saved ?? defaultOverviewSettings
+    }
+    var defaultOverviewSettings: OverviewSettings {
+        var settings = OverviewSettings()
+        settings.hiddenChannels = Set(channels.filter { !$0.isRSS && $0.availableInOverview && !$0.enabled }.map(\.id))
+        return settings
+    }
+    func openOverviewSource(_ channel: Channel) {
+        guard enabledChannels.contains(where: { $0.id == channel.id }) else {
+            message = "请先在「订阅」中开启\(channel.title)"
+            return
+        }
+        selectedChannel = channel.id
+    }
+    func syncOverview(keepLocalVersion: Int? = nil) {
+        overview.sync(api: api, email: email, enabled: syncEnabled, keepLocalVersion: keepLocalVersion)
     }
     func persistChannels() {
         if let data = try? JSONEncoder().encode(channels.map(\.raw)) { UserDefaults.standard.set(data, forKey: "native.channels") }
@@ -211,6 +267,7 @@ enum FeedDensity: String, CaseIterable, Identifiable {
         }
         self.email = email
         UserDefaults.standard.set(email, forKey: "native.email")
+        overview.activate(email: email)
         refreshUserInfo()
     }
     func signOut() {
@@ -231,6 +288,8 @@ enum FeedDensity: String, CaseIterable, Identifiable {
                 try requireCurrentSession(token)
                 if let address = info["email"].text.nilIfEmpty {
                     email = address; UserDefaults.standard.set(address, forKey: "native.email")
+                    overview.activate(email: address)
+                    syncOverview()
                 }
                 userInfo = info
             } catch is CancellationError { return }
