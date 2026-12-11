@@ -9,17 +9,26 @@ struct DiscoveryView: View {
     var body: some View {
         @Bindable var store = store
         let channels = store.enabledChannels
-        Group {
+        let rail = ChannelRail(channels: channels, selection: $store.selectedChannel, swipe: swipe)
+        let pages = Group {
             if channels.isEmpty {
                 ContentUnavailableView("开始你的每日阅读", systemImage: "square.stack.3d.up", description: Text("到「订阅」选择感兴趣的频道"))
             } else {
                 ChannelPager(channels: channels, selection: $store.selectedChannel, swipe: swipe)
             }
         }
-        .toolbar(.hidden, for: .navigationBar)
-        .safeAreaInset(edge: .top, spacing: 0) {
-            ChannelRail(channels: channels, selection: $store.selectedChannel, swipe: swipe)
+        Group {
+            if #available(iOS 26, *) {
+                pages.safeAreaInset(edge: .top, spacing: 0) { rail.zIndex(1) }
+            } else {
+                // Give the rail its own row so scrolling content clears the status bar.
+                VStack(spacing: 0) {
+                    rail.accessibilityElement(children: .contain)
+                    pages
+                }
+            }
         }
+        .toolbar(.hidden, for: .navigationBar)
         // Apply to the whole inset/page host, not just an individual page.
         .ignoresSafeArea(.container, edges: .bottom)
         .background(Color(uiColor: .systemBackground).ignoresSafeArea())
@@ -91,6 +100,7 @@ private struct ChannelRail: View {
                     }
                 }
                 .scrollIndicators(.hidden)
+                .contentShape(Rectangle())
                 .accessibilityIdentifier("channel-rail-scroll")
                 .backgroundPreferenceValue(ChannelBoundsPreference.self) { bounds in
                     GeometryReader { viewport in
@@ -116,7 +126,6 @@ private struct ChannelRail: View {
         .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
         .glassSurface(in: Capsule())
         .padding(.horizontal, 16).padding(.top, 4).padding(.bottom, 8)
-        .zIndex(1)
     }
 }
 
@@ -213,8 +222,14 @@ struct ChannelPager: View {
                 .scrollIndicators(.hidden)
                 .contentMargins(.all, 0)
                 .ignoresSafeArea(.container, edges: .bottom)
-                // scrollPosition tracks subsequent changes; explicitly restore the initial page after layout.
-                .onAppear { proxy.scrollTo(selection, anchor: .leading) }
+                // A saved channel can arrive after the cached pages have been laid out.
+                // Reusing its existing scrollPosition ID alone doesn't move the pager on iOS 18.
+                .onChange(of: channels, initial: true) { _, channels in
+                    swipe.reset()
+                    if channels.contains(where: { $0.id == selection }) {
+                        proxy.scrollTo(selection, anchor: .leading)
+                    }
+                }
                 if #available(iOS 18.0, *) {
                     pager
                         .onScrollPhaseChange { _, phase, context in
@@ -242,10 +257,6 @@ struct ChannelPager: View {
         .onChange(of: selection) { _, id in
             swipe.reset()
             if position != id { position = id }
-        }
-        .onChange(of: channels) { _, _ in
-            swipe.reset()
-            position = selection
         }
         .onDisappear { swipe.reset() }
     }
@@ -421,11 +432,14 @@ struct ChannelFeed: View, Equatable {
                     Divider().padding(.horizontal, 20)
                 }
                 let isRSS = channel.isRSS
+                // Capture the mode as a value so iOS 18 refreshes visible lazy rows when it changes.
+                let showsCards = isRSS && rssViewMode == "card"
                 let showsDividers = !isRSS && ["zhihu", "sspai", "nnGroup", "tiobe", "arena"].contains(channel.code)
                 let lastItemID = items.last?.id
                 ForEach(items) { item in
+                    let row = feedRow(item, showsCard: showsCards, showsTime: rssShowsTime, viewportWidth: viewportSize.width)
                     if isRSS {
-                        feedRow(item, showsTime: rssShowsTime, viewportWidth: viewportSize.width)
+                        row
                             .onGeometryChange(for: Bool.self) { geometry in
                                 let frame = geometry.frame(in: .named("feed-scroll-\(channel.id)"))
                                 // Include the feed's 4pt top inset when identifying the first row.
@@ -434,7 +448,7 @@ struct ChannelFeed: View, Equatable {
                                 if isVisibleAtTop { scrollController.visibleRSSItemID = item.id }
                             }
                     } else {
-                        feedRow(item, showsTime: rssShowsTime, viewportWidth: viewportSize.width)
+                        row
                     }
                     if showsDividers, item.id != lastItemID {
                         Divider().opacity(0.45).padding(.horizontal, 20)
@@ -447,8 +461,8 @@ struct ChannelFeed: View, Equatable {
             }
         }
     }
-    @ViewBuilder private func feedRow(_ item: NewsItem, showsTime: Bool, viewportWidth: CGFloat) -> some View {
-        if channel.isRSS && rssViewMode == "card" {
+    @ViewBuilder private func feedRow(_ item: NewsItem, showsCard: Bool, showsTime: Bool, viewportWidth: CGFloat) -> some View {
+        if showsCard {
             RSSCard(item: item, feedURL: store.rss[channel.rssURL]["originLink"].text.nilIfEmpty ?? channel.rssURL,
                     showsTime: showsTime, viewportWidth: viewportWidth)
                 .padding(.horizontal, RSSCard.horizontalInset).padding(.vertical, 5)

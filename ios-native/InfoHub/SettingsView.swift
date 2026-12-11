@@ -598,7 +598,7 @@ struct LoginView: View {
                 }
             }
                 .navigationTitle("").navigationBarTitleDisplayMode(.inline)
-                .toolbarBackground(.hidden, for: .navigationBar)
+                .floatingNavigationBar()
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) {
                         if flow.step == .code {

@@ -178,7 +178,7 @@ struct PlayerView: View {
                             .padding(.bottom, 8).frame(maxWidth: .infinity)
                     }
                     .background { backdrop(image: phase.image) }
-                    .toolbarBackground(.hidden, for: .navigationBar)
+                    .floatingNavigationBar()
                     .toolbar {
                         ToolbarItem(placement: .cancellationAction) {
                             Button { dismiss() } label: { Image(systemName: "chevron.down") }.accessibilityLabel("收起")

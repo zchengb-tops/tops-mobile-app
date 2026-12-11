@@ -186,6 +186,15 @@ extension View {
     func glassSurface(tint: Color? = nil, in shape: some Shape = RoundedRectangle(cornerRadius: 24)) -> some View {
         modifier(GlassSurface(tint: tint, shape: shape))
     }
+
+    /// Older navigation bars need their system backdrop when content scrolls under the controls.
+    @ViewBuilder func floatingNavigationBar() -> some View {
+        if #available(iOS 26, *) {
+            toolbarBackground(.hidden, for: .navigationBar)
+        } else {
+            self
+        }
+    }
 }
 
 private enum AppFooterHeightKey: EnvironmentKey {
@@ -213,8 +222,10 @@ private struct AppFooterClearance: ViewModifier {
 private struct GlassSurface<S: Shape>: ViewModifier {
     let tint: Color?
     let shape: S
+    @Environment(\.displayScale) private var displayScale
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.colorSchemeContrast) private var contrast
+
     func body(content: Content) -> some View {
         if reduceTransparency || contrast == .increased {
             content.background(tint ?? Color(uiColor: .secondarySystemBackground), in: shape)
@@ -222,7 +233,14 @@ private struct GlassSurface<S: Shape>: ViewModifier {
         } else if #available(iOS 26, *) {
             content.glassEffect(.regular.tint(tint), in: shape)
         } else {
-            content.background(tint ?? .clear, in: shape).background(.regularMaterial, in: shape)
+            // Keep the edge visible over both blank pages and moving feed content.
+            content.background {
+                shape.fill(.regularMaterial)
+                    .overlay { shape.fill(tint ?? Color(uiColor: .systemBackground).opacity(0.5)) }
+                    .overlay { shape.stroke(Color(uiColor: .separator), lineWidth: 1 / displayScale) }
+                    .shadow(color: .black.opacity(0.07), radius: 6, y: 2)
+                    .allowsHitTesting(false)
+            }
         }
     }
 }

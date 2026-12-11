@@ -1371,6 +1371,49 @@ final class NavigationTests: XCTestCase {
             app.terminate()
         }
     }
+    func testFloatingNavigationOverScrollingContent() {
+        let app = XCUIApplication()
+        app.launchEnvironment["INFOHUB_UI_TEST_RSS"] = "success"
+        app.launchEnvironment["INFOHUB_UI_TEST_ANALYSIS"] = "1"
+        app.launchEnvironment["INFOHUB_TEST_FAKE_CREDENTIALS"] = "1"
+        for appearance in ["light", "dark"] {
+            app.launchArguments = ["-native.appearance", appearance, "-native.selectedChannel", "artificialAnalysis",
+                                   "-native.readingSize", "system", "-native.syncEnabled", "NO"]
+            app.launch()
+            let menu = app.buttons["channel-menu"]
+            let tab = app.buttons["tab-artificialAnalysis"]
+            let discover = app.buttons["nav-0"]
+            waitUntilHittable(app.buttons["analysis-marker-2"].firstMatch)
+            let menuFrame = menu.frame
+            let footerFrame = discover.frame
+            XCTAssertTrue(tab.isSelected)
+            XCTAssertTrue(discover.isSelected)
+            capture(app, "Floating-navigation-\(appearance)")
+
+            app.scrollViews["feed-artificialAnalysis"].swipeUp()
+            let back = app.buttons["back-to-top-artificialAnalysis"]
+            waitUntilHittable(back)
+            for control in [menu, tab, back, discover] {
+                XCTAssertTrue(control.isHittable, control.identifier)
+                XCTAssertGreaterThanOrEqual(control.frame.height, 44)
+            }
+            XCTAssertEqual(menu.frame, menuFrame)
+            XCTAssertEqual(discover.frame, footerFrame)
+            XCTAssertLessThan(back.frame.maxY, footerFrame.minY)
+            capture(app, "Floating-navigation-scrolled-\(appearance)")
+            back.tap()
+            XCTAssertTrue(back.waitForNonExistence(timeout: 5))
+            let overview = channelMenuItem(app, channel: "featured")
+            menu.tap()
+            XCTAssertTrue(overview.waitForExistence(timeout: 5))
+            capture(app, "Channel-menu-after-scrolling-\(appearance)")
+            overview.tap()
+            XCTAssertTrue(app.buttons["overview-edit"].waitForExistence(timeout: 5))
+            XCTAssertTrue(app.buttons["tab-featured"].isSelected)
+            app.terminate()
+        }
+    }
+
     func testReadingSurfacesReachBottomEdge() {
         let app = XCUIApplication()
         for appearance in ["light", "dark"] {
@@ -2625,8 +2668,14 @@ final class NavigationTests: XCTestCase {
         }
     }
     private func channelMenuItem(_ app: XCUIApplication, channel: String) -> XCUIElement {
-        // Native Picker menu actions expose their titles, not the SwiftUI option identifiers.
-        app.buttons.matching(NSPredicate(format: "identifier == '' AND label == %@", app.buttons["tab-\(channel)"].label)).element
+        if #unavailable(iOS 26) {
+            // iOS 18 exposes the native Picker as unlabeled cells in channel order.
+            let tabs = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'tab-'")).allElementsBoundByIndex
+            if let index = tabs.firstIndex(where: { $0.identifier == "tab-\(channel)" }) {
+                return app.collectionViews.cells.element(boundBy: index)
+            }
+        }
+        return app.buttons.matching(NSPredicate(format: "identifier == '' AND label == %@", app.buttons["tab-\(channel)"].label)).element
     }
     private func swipeChannel(_ app: XCUIApplication, left: Bool) {
         app.coordinate(withNormalizedOffset: CGVector(dx: left ? 0.85 : 0.15, dy: 0.45)).press(forDuration: 0.05,
