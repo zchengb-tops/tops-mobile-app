@@ -315,8 +315,8 @@ struct FeaturedContent: View {
                     }
                     ForEach(group.subscriptions) { feed in
                         subscription(feed)
-                            .padding(.horizontal, 16).padding(.vertical, density.spacing(5))
-                            .padding(.top, feed.id == group.subscriptions.first?.id ? groupInset : 0)
+                            .padding(.horizontal, 20)
+                            .padding(.top, feed.id == group.subscriptions.first?.id ? groupInset : density.spacing(16))
                     }
                     ForEach(group.channels) { channel in
                         let first = channel.id == group.channels.first?.id
@@ -345,13 +345,11 @@ struct FeaturedContent: View {
 
     @ViewBuilder private func subscription(_ feed: OverviewRSSGroup) -> some View {
         if feed.showsCovers {
-            VStack(spacing: density.spacing(10)) {
+            VStack(spacing: density.spacing(8)) {
                 ForEach(feed.stories) { story in
                     if let cover = story.thumbnail {
                         NewsRow(item: story.item, channel: "rss", density: density, rssStyle: .article(cover),
                                 source: feed.channel, isOverview: true)
-                            .padding(.horizontal, 12).padding(.bottom, density.spacing(12))
-                            .rssCardSurface()
                     }
                 }
             }
@@ -363,8 +361,6 @@ struct FeaturedContent: View {
                         .accessibilityIdentifier("featured-rss-\(feed.id)-\(story.item.index)")
                 }
             }
-            .padding(.horizontal, 12).padding(.vertical, density.spacing(4))
-            .rssCardSurface()
         }
     }
 

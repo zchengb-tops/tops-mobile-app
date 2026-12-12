@@ -555,7 +555,7 @@ extension View {
         modifier(ChannelTextStyle(size, weight: weight, lineHeight: lineHeight, family: family))
     }
 
-    func rssCardSurface() -> some View { modifier(RSSCardSurface()) }
+    fileprivate func rssCardSurface() -> some View { modifier(RSSCardSurface()) }
 }
 
 // Keep overview covers at 3:2 while longer text determines the row height independently.
@@ -778,6 +778,10 @@ struct NewsRow: View {
         row
         .contextMenu { if let url = item.url { ShareLink(item: url, subject: Text(item.title)); Link("在浏览器打开", destination: url) } }
     }
+    private var minimumRowHeight: CGFloat {
+        guard case .headline = rssStyle, !dynamicTypeSize.isAccessibilitySize, store.readingSize != "large" else { return 44 }
+        return density == .compact ? 36 : 40
+    }
     private var verticalInset: CGFloat {
         switch channel {
         case "rss", "history": return 0
@@ -793,7 +797,7 @@ struct NewsRow: View {
             } else {
                 NavigationLink(value: item) {
                     content.padding(.vertical, verticalInset)
-                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).contentShape(Rectangle())
+                        .frame(maxWidth: .infinity, minHeight: minimumRowHeight, alignment: .leading).contentShape(Rectangle())
                 }.buttonStyle(.plain)
             }
             if item.audio != nil {
@@ -1070,12 +1074,12 @@ struct NewsRow: View {
                     .channelText(12).monospacedDigit().foregroundStyle(.secondary).fixedSize().layoutPriority(1)
             }.frame(minHeight: 44)
         case .headline(let rank):
-            HStack(alignment: .firstTextBaseline, spacing: density == .compact ? 8 : 10) {
+            HStack(alignment: .firstTextBaseline, spacing: 12) {
                 Text(String(rank)).channelText(14, weight: .medium).monospacedDigit()
-                    .foregroundStyle(rssRankColor(rank)).frame(width: 18)
+                    .foregroundStyle(rssRankColor(rank)).frame(width: rankDiameter + 6)
                 title.lineLimit(1).truncationMode(.tail).frame(maxWidth: .infinity, alignment: .leading)
                     .accessibilityLabel(item.title)
-            }.frame(minHeight: 44)
+            }
         case .article(let thumbnail):
             articleLayout {
                 articleThumbnail(width: 140, height: 140 / 1.5, cornerRadius: 10) {

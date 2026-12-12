@@ -190,29 +190,37 @@ final class NavigationTests: XCTestCase {
         app.launchEnvironment["INFOHUB_UI_TEST_RSS"] = "feed"
         app.launchEnvironment["INFOHUB_UI_TEST_RSS_RUN"] = run
         app.launchEnvironment["INFOHUB_TEST_FAKE_CREDENTIALS"] = "1"
-        for appearance in ["light", "dark"] {
+        for (appearance, size) in [("light", "small"), ("light", "system"), ("dark", "system")] {
             app.launchArguments = ["-native.selectedChannel", "featured", "-native.appearance", appearance,
+                                   "-native.readingSize", size,
                                    "-native.overview.owner", run, "-native.syncEnabled", "NO"]
             app.launch()
             let header = app.buttons["featured-open-\(textFeed)"]
             let headline = app.buttons["featured-rss-\(textFeed)-0"]
+            let nextHeadline = app.buttons["featured-rss-\(textFeed)-1"]
             let cover = app.buttons["featured-cover-\(imageFeed)-0"]
             let source = app.buttons["featured-source-\(imageFeed)-0"]
             waitUntilHittable(header)
             waitUntilHittable(headline)
+            waitUntilHittable(nextHeadline)
             waitUntilHittable(cover)
             waitUntilHittable(source)
             XCTAssertFalse(app.buttons["featured-open-\(imageFeed)"].exists)
             XCTAssertFalse(app.buttons["featured-source-\(textFeed)-0"].exists)
             XCTAssertGreaterThanOrEqual(header.frame.height, 44)
             XCTAssertGreaterThanOrEqual(source.frame.height, 44)
-            XCTAssertEqual(headline.frame.height, 44, accuracy: 1)
-            XCTAssertEqual(cover.frame.width, 140, accuracy: 1)
-            XCTAssertEqual(cover.frame.height, 140 / 1.5, accuracy: 1)
+            let rowHeight: CGFloat = size == "small" ? 36 : 40
+            XCTAssertEqual(headline.frame.height, rowHeight, accuracy: 1)
+            XCTAssertEqual(headline.frame.minY, header.frame.maxY, accuracy: 1)
+            XCTAssertEqual(nextHeadline.frame.minY, headline.frame.maxY, accuracy: 1)
+            XCTAssertEqual(nextHeadline.frame.height, rowHeight, accuracy: 1)
+            let coverWidth: CGFloat = size == "small" ? 112 : 140
+            XCTAssertEqual(cover.frame.width, coverWidth, accuracy: 1)
+            XCTAssertEqual(cover.frame.height, coverWidth / 1.5, accuracy: 1)
             XCTAssertLessThan(cover.frame.maxX, source.frame.minX)
-            capture(app, "Overview-RSS-\(appearance)")
+            capture(app, "Overview-RSS-\(appearance)-\(size)")
 
-            if appearance == "light" {
+            if appearance == "light" && size == "system" {
                 app.buttons["overview-edit"].tap()
                 app.buttons["overview-toggle-preview"].tap()
                 let preview = app.scrollViews["overview-preview"]
