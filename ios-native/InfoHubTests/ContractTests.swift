@@ -1046,6 +1046,38 @@ final class ContractTests: XCTestCase {
         XCTAssertEqual(Channel.mobileCatalog(existing: result, remote: remote), result, "Refreshing must not duplicate channels or reset opt-outs")
     }
 
+    @MainActor func testCodexRadarKeepsSevenEffortsInOneRow() throws {
+        let store = AppStore()
+        let defaults = UserDefaults.standard
+        let originalSize = defaults.object(forKey: "native.readingSize")
+        defer { defaults.set(originalSize, forKey: "native.readingSize") }
+        let efforts = ["low", "medium", "high", "xhigh", "max", "ultra", "persistent"]
+        let points = efforts.enumerated().map { index, effort in
+            JSON.object(["model": .string("gpt-6.3-astra"), "effort": .string(effort),
+                         "iq": .number(Double(130 + index)), "price_kind": .string("estimated"),
+                         "average_price_usd": .number(index == 0 ? 0.002727 : 4.14), "average_minutes": .number(23.3)])
+        }
+        func render(_ columns: Int, width: CGFloat) throws -> UIImage {
+            let payload = JSON.object(["comprehensive_points": .array(Array(points.prefix(columns)))])
+            store.applyChannelResult(.success(payload), code: CodexRadar.code)
+            XCTAssertEqual(store.codexRadar?.efforts, Array(efforts.prefix(columns)))
+            let renderer = ImageRenderer(content: CodexRadarContent().environment(store).frame(width: width))
+            renderer.scale = 2
+            return try XCTUnwrap(renderer.uiImage)
+        }
+
+        for size in ["small", "system", "large"] {
+            store.readingSize = size
+            for width in [CGFloat(320), 375, 440] {
+                let single = try render(1, width: width)
+                let seven = try render(7, width: width)
+                XCTAssertGreaterThan(seven.size.height, 100)
+                XCTAssertEqual(seven.size.width, width, accuracy: 0.5)
+                // Narrow columns may scale down the metadata, but must never add another row.
+                XCTAssertLessThanOrEqual(seven.size.height, single.size.height + 1, "Efforts wrapped at \(width) pt, \(size)")
+            }
+        }
+    }
     @MainActor func testCodexRadarGroupsEffortsAndKeepsLastValidBenchmark() throws {
         let payload = try JSONDecoder().decode(JSON.self, from: Data(#"""
         {
