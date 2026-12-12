@@ -312,6 +312,19 @@ final class ContractTests: XCTestCase {
             }
         }
     }
+    @MainActor func testReaderUsesWebPageBackgroundForBothControlAppearances() {
+        let state = ReaderState()
+        XCTAssertEqual(state.surface.scheme, .light, "WebKit starts with a white canvas")
+        for (background, scheme) in [(UIColor.white, ColorScheme.light),
+                                     (UIColor(white: 0.13, alpha: 1), .dark),
+                                     (UIColor.systemYellow, .light),
+                                     (UIColor.black, .dark)] {
+            let surface = ReaderSurface(background: background)
+            XCTAssertEqual(surface.background, Color(uiColor: background))
+            XCTAssertEqual(surface.scheme, scheme)
+        }
+    }
+
     @MainActor func testAppSceneKeepsStandardTextSizeForPresentedHosts() throws {
         let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
         XCTAssertFalse(scenes.isEmpty)

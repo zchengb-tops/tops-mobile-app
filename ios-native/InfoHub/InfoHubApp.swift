@@ -17,7 +17,6 @@ import AVFoundation
                 }
                 .tint(.primary)
                 .toggleStyle(SwitchToggleStyle(tint: .infoHubSelection))
-                .preferredColorScheme(store.colorScheme)
                 .task {
                     #if DEBUG
                     // Hosted unit tests provide their own stores and isolated network sessions.
@@ -39,6 +38,7 @@ struct RootView: View {
     @ScaledMetric(relativeTo: .subheadline) private var navigationSelectionWidth: CGFloat = 108
     @State private var selectedTab = 0
     @State private var discoveryPath: [NewsItem] = []
+    @State private var readerScheme: ColorScheme?
     @State private var playerPresented = false
     @State private var loginDestination: LoginDestination?
     @State private var lastActive = Date.now
@@ -142,6 +142,9 @@ struct RootView: View {
                 .ignoresSafeArea(.container, edges: .bottom)
         }
         .background(Color(uiColor: .systemBackground).ignoresSafeArea())
+        // The status bar follows the window appearance, even when the toolbar has its own scheme.
+        .onPreferenceChange(ReaderSchemeKey.self) { readerScheme = $0 }
+        .preferredColorScheme(footerVisible ? store.colorScheme : readerScheme ?? store.colorScheme)
         .allowsHitTesting(loginDestination != .syncPrompt)
         .overlay {
             // Cover the floating player and tab bar as well as the settings page.
