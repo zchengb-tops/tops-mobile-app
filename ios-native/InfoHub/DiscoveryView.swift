@@ -381,22 +381,21 @@ struct ChannelFeed: View, Equatable {
             CodexRadarContent()
         } else {
             if channel.code == "arena" {
-                VStack(alignment: .leading, spacing: density.spacing(8)) {
-                    ViewThatFits(in: .horizontal) {
-                        HStack { arenaTitle; Spacer(minLength: 8); methodology }
-                        VStack(alignment: .leading, spacing: 4) { arenaTitle; methodology }
+                ViewThatFits(in: .horizontal) {
+                    if !dynamicTypeSize.isAccessibilitySize {
+                        HStack(spacing: 0) {
+                            arenaTitle.fixedSize(horizontal: true, vertical: false)
+                            Spacer(minLength: 12)
+                            arenaPicker.frame(width: 148)
+                        }
                     }
-                    Text("基于真实 Agent Mode 任务数据，模型通过随机分配参与评测；榜单综合任务成功、用户反馈、纠错能力与工具调用表现，衡量其在实际工作场景中的综合能力。").channelText(11, lineHeight: 16).foregroundStyle(.secondary)
-                    let models = store.items(for: channel).filter { $0.properties["section"].text == "rank" }
-                    let count = store.items(for: channel).filter { $0.properties["section"].text == arenaSection }.count
-                    let date = newsDate(models.first?.properties["publishDate"].text ?? "")
-                    Text("\(date?.formatted(.dateTime.month(.abbreviated).day().year().locale(Locale(identifier: "en_US"))) ?? "") · \(Int(models.reduce(0) { $0 + $1.properties["sessions"].number }).formatted()) sessions · \(count) \(arenaSection == "rank" ? "models" : "labs")")
-                        .channelText(11, lineHeight: 14).monospacedDigit().foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                    Picker("排行榜", selection: $arenaSection) {
-                        Text("Models").tag("rank"); Text("Labs").tag("lab")
-                    }.pickerStyle(.segmented).frame(maxWidth: dynamicTypeSize.isAccessibilitySize ? .infinity : 148)
-                        .frame(maxWidth: .infinity, alignment: .trailing).padding(.top, 4)
-                }.frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 20).padding(.top, density.spacing(16))
+                    VStack(alignment: .leading, spacing: 4) {
+                        arenaTitle
+                        arenaPicker
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 20).padding(.top, density.spacing(8))
             }
             let feedItems = store.items(for: channel)
             let items = channel.code == "arena" ? feedItems.filter { $0.properties["section"].text == arenaSection } : feedItems
@@ -472,12 +471,25 @@ struct ChannelFeed: View, Equatable {
                 .accessibilityIdentifier("news-\(channel.code)-\(item.index)")
         }
     }
-    private var arenaTitle: some View { Text("Agent Arena").channelText(24, lineHeight: 28, family: "Georgia").tracking(-0.7).fixedSize(horizontal: true, vertical: false) }
-    private var methodology: some View {
+    private var arenaTitle: some View {
         Link(destination: URL(string: "https://arena.ai/blog/agent-arena-methodology/")!) {
-            Label("View Methodology", systemImage: "arrow.up.right").channelText(11, weight: .medium, lineHeight: 14)
-                .padding(.horizontal, 8).padding(.vertical, 6).background(.quaternary, in: Capsule()).frame(minHeight: 44).contentShape(Rectangle())
-        }.fixedSize(horizontal: true, vertical: false)
+            HStack(spacing: 6) {
+                Text("Agent Arena").channelText(20, weight: .semibold).tracking(-0.5)
+                Image(systemName: "arrow.up.right").font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary).accessibilityHidden(true)
+            }
+            .frame(minHeight: 44).contentShape(Rectangle())
+        }
+        .foregroundStyle(.primary)
+        .accessibilityAddTraits(.isHeader)
+        .accessibilityHint("查看评测方法")
+    }
+    private var arenaPicker: some View {
+        Picker("排行榜", selection: $arenaSection) {
+            Text("Models").tag("rank")
+            Text("Labs").tag("lab")
+        }
+        .pickerStyle(.segmented).frame(minHeight: 44)
     }
 }
 
