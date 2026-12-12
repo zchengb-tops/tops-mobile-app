@@ -63,9 +63,16 @@ private struct ChannelRail: View {
     @Binding var selection: String
     let swipe: ChannelSwipe
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.displayScale) private var displayScale
+    @State private var rssMenuImages: [URL: UIImage] = [:]
 
     private var selectionAnimation: Animation? {
         reduceMotion ? nil : .spring(response: 0.3, dampingFraction: 1)
+    }
+
+    private func cacheRSSMenuImage(url: URL, image: Image) {
+        guard rssMenuImages[url] == nil else { return }
+        rssMenuImages[url] = ChannelIcon.rssMenuImage(image, scale: displayScale)
     }
 
     var body: some View {
@@ -79,7 +86,8 @@ private struct ChannelRail: View {
                             let isSelected = id == selectedID
                             Button { selection = id } label: {
                                 HStack(spacing: 6) {
-                                    ChannelIcon(channel: channel).frame(width: 20, height: 20)
+                                    ChannelIcon(channel: channel, onRSSImage: cacheRSSMenuImage)
+                                        .frame(width: 20, height: 20)
                                     Text(channel.title).channelText(14)
                                         .lineLimit(1).fixedSize(horizontal: true, vertical: false)
                                 }
@@ -118,7 +126,11 @@ private struct ChannelRail: View {
                     if let selectedID { proxy.scrollTo(selectedID) }
                 }
             }
-            ChannelMenu(channels: channels, selection: $selection)
+            ChannelMenu(channels: channels, selection: $selection, rssImages: rssMenuImages)
+        }
+        .onChange(of: channels) { _, enabled in
+            let activeURLs = Set(enabled.compactMap(\.rssIconURL))
+            rssMenuImages = rssMenuImages.filter { activeURLs.contains($0.key) }
         }
         .padding(4)
         .frame(minHeight: 52)
@@ -164,6 +176,7 @@ private struct ChannelSelectionPlate: View {
 private struct ChannelMenu: View {
     let channels: [Channel]
     @Binding var selection: String
+    let rssImages: [URL: UIImage]
 
     var body: some View {
         Menu {
@@ -172,7 +185,7 @@ private struct ChannelMenu: View {
                     Label {
                         Text(channel.title)
                     } icon: {
-                        if let image = ChannelIcon.menuImage(for: channel) {
+                        if let image = ChannelIcon.menuImage(for: channel, rssImages: rssImages) {
                             Image(uiImage: image).accessibilityHidden(true)
                         }
                     }.tag(channel.id)

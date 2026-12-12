@@ -848,6 +848,24 @@ final class ContractTests: XCTestCase {
         XCTAssertNil(NewsItem(raw: .object(["coverUrl": .string("file:///cover.png")]), index: 0).playerImage)
         XCTAssertNil(NewsItem(raw: .object([:]), index: 0).playerImage)
     }
+    @MainActor func testRSSMenuUsesTheCurrentSourceIconAndFallsBackUntilLoaded() throws {
+        let url = try XCTUnwrap(URL(string: "https://example.org/icon.png"))
+        var channel = Channel(.object(["id": .string("feed"), "isRss": .bool(true), "iconUrl": .string(url.absoluteString)]))
+        let fallback = try XCTUnwrap(ChannelIcon.menuImage(for: channel))
+        let logo = try XCTUnwrap(ChannelIcon.rssMenuImage(Image("InfoHubLogo"), scale: 3))
+        let images = [url: logo]
+        XCTAssertTrue(ChannelIcon.menuImage(for: channel, rssImages: images) === logo)
+        XCTAssertEqual(logo.renderingMode, .alwaysOriginal)
+        XCTAssertEqual(logo.size, CGSize(width: 20, height: 20))
+        XCTAssertEqual(logo.cgImage?.width, 60)
+
+        channel.raw["iconUrl"] = .string("https://example.org/replacement.png")
+        XCTAssertTrue(ChannelIcon.menuImage(for: channel, rssImages: images) === fallback)
+        channel.raw["iconUrl"] = .string("file:///invalid.png")
+        XCTAssertNil(channel.rssIconURL)
+        XCTAssertTrue(ChannelIcon.menuImage(for: channel, rssImages: images) === fallback)
+    }
+
     @MainActor func testChannelMenuImageSizeAndRendering() throws {
         for code in Channel.codes.sorted() + ["custom-rss"] {
             let channel = Channel(.object(["channelCode": .string(code)]))

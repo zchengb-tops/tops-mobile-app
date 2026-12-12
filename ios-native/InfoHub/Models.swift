@@ -61,6 +61,7 @@ struct Channel: Identifiable, Codable, Equatable {
     var detail: String { raw.first("desc", "description") }
     var isRSS: Bool { raw["isRss"].flag }
     var rssURL: String { raw.first("rssUrl", "rssLink") }
+    var rssIconURL: URL? { isRSS ? webURL(raw["iconUrl"].text) : nil }
     var enabled: Bool {
         get { raw["enable"] == .null ? raw["isDefaultSubscribed"].flag : raw["enable"].flag }
         set { raw["enable"] = .bool(newValue) }

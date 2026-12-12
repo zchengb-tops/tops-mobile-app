@@ -308,26 +308,41 @@ private struct ArtworkSkeleton: View {
 
 struct ChannelIcon: View {
     let channel: Channel
+    var onRSSImage: ((URL, Image) -> Void)?
     private static let menuIcons = NSCache<NSString, UIImage>()
+    private static let menuSize = CGSize(width: 20, height: 20)
 
-    static func menuImage(for channel: Channel) -> UIImage? {
+    // A native menu needs a finished bitmap. Reuse the rail's download at display resolution.
+    static func rssMenuImage(_ image: Image, scale: CGFloat) -> UIImage? {
+        let renderer = ImageRenderer(content: image.resizable().scaledToFit()
+            .frame(width: menuSize.width, height: menuSize.height))
+        renderer.scale = scale
+        return renderer.uiImage?.withRenderingMode(.alwaysOriginal)
+    }
+
+    static func menuImage(for channel: Channel, rssImages: [URL: UIImage] = [:]) -> UIImage? {
+        if let url = channel.rssIconURL, let image = rssImages[url] { return image }
         let asset = channel.isRSS ? "RSSIcon" : channel.assetName
         if let cached = menuIcons.object(forKey: asset as NSString) { return cached }
         guard let image = UIImage(named: asset) ?? UIImage(systemName: channel.symbol)?.withRenderingMode(.alwaysTemplate) else { return nil }
         // Native menus extract the UIImage, ignoring the SwiftUI icon's frame.
-        let size = CGSize(width: 20, height: 20)
-        let icon = UIGraphicsImageRenderer(size: size).image { _ in
-            image.draw(in: AVMakeRect(aspectRatio: image.size, insideRect: CGRect(origin: .zero, size: size)))
+        let icon = UIGraphicsImageRenderer(size: menuSize).image { _ in
+            image.draw(in: AVMakeRect(aspectRatio: image.size, insideRect: CGRect(origin: .zero, size: menuSize)))
         }.withRenderingMode(image.renderingMode)
         menuIcons.setObject(icon, forKey: asset as NSString)
         return icon
     }
     var body: some View {
         if channel.isRSS {
-            AsyncImage(url: webURL(channel.raw["iconUrl"].text)) { phase in
-                if let image = phase.image { image.resizable().scaledToFit() }
-                else { Image("RSSIcon").resizable().scaledToFit() }
-            }.accessibilityHidden(true)
+            let url = channel.rssIconURL
+            AsyncImage(url: url) { phase in
+                if let image = phase.image, let url {
+                    image.resizable().scaledToFit()
+                        .onAppear { onRSSImage?(url, image) }
+                } else {
+                    Image("RSSIcon").resizable().scaledToFit()
+                }
+            }.id(url).accessibilityHidden(true)
         } else if UIImage(named: channel.assetName) != nil {
             Image(channel.assetName).resizable().scaledToFit()
                 // NN/g's original black/red mark needs a light plate on a dark or selected rail.
