@@ -1291,6 +1291,8 @@ final class NavigationTests: XCTestCase {
     }
     func testLoginLayoutKeyboardConsentAndLegalNavigation() {
         let app = XCUIApplication()
+        app.launchEnvironment["INFOHUB_UI_TEST_RSS"] = "success"
+        app.launchEnvironment["INFOHUB_TEST_FAKE_CREDENTIALS"] = "1"
         for appearance in ["light", "dark"] {
             app.launchArguments = ["-native.appearance", appearance, "-native.selectedChannel", "sina", "-native.readingSize", "system"]
             app.launch()
@@ -1326,6 +1328,10 @@ final class NavigationTests: XCTestCase {
                                             "Give the login form breathing room on a tall sheet")
             }
             XCTAssertTrue(send.isHittable, "Primary action should be visible without scrolling before editing")
+            XCTAssertEqual(send.label, "发送验证码")
+            XCTAssertGreaterThanOrEqual(send.frame.width, email.frame.width)
+            XCTAssertEqual(send.frame.midX, email.frame.midX, accuracy: 1)
+            XCTAssertGreaterThanOrEqual(send.frame.height, 44)
             XCTAssertFalse(send.isEnabled)
             XCTAssertEqual(consent.value as? String, "未同意")
             capture(app, "Login-\(appearance)-initial")
@@ -1361,6 +1367,7 @@ final class NavigationTests: XCTestCase {
         app.launchEnvironment["INFOHUB_UI_TEST_RSS"] = "success"
         app.launchEnvironment["INFOHUB_TEST_FAKE_CREDENTIALS"] = "1"
         for appearance in ["light", "dark"] {
+            app.launchEnvironment["INFOHUB_UI_TEST_SLOW_DELIVERY"] = appearance == "light" ? "1" : "0"
             app.launchArguments = ["-native.appearance", appearance, "-native.selectedChannel", "sina", "-native.readingSize", "system"]
             app.launch()
             waitUntilHittable(app.buttons["nav-2"])
@@ -1371,7 +1378,15 @@ final class NavigationTests: XCTestCase {
             email.tap(); email.typeText("preview@example.com")
             dismissLoginKeyboard(in: app)
             app.buttons["login-consent"].tap()
-            app.buttons["login-send-code"].tap()
+            let send = app.buttons["login-send-code"]
+            let readyFrame = send.frame
+            send.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.5)).tap()
+            if appearance == "light" {
+                XCTAssertEqual(send.label, "正在发送")
+                XCTAssertFalse(send.isEnabled)
+                XCTAssertEqual(send.frame.height, readyFrame.height, accuracy: 1)
+                capture(app, "Login-sending")
+            }
             let code = app.textFields["login-code-0"]
             waitUntilHittable(code)
             XCTAssertFalse(email.exists)
@@ -1389,6 +1404,7 @@ final class NavigationTests: XCTestCase {
                 XCTAssertEqual(app.textFields["login-code-\(index)"].value as? String, String(index + 1))
             }
             XCTAssertFalse(app.buttons["login-resend-code"].isEnabled, "Preserve the resend cooldown")
+            XCTAssertEqual(app.buttons["login-submit"].frame.width, readyFrame.width, accuracy: 1)
             capture(app, "Login-code-\(appearance)-keyboard")
             dismissLoginKeyboard(in: app)
             capture(app, "Login-code-\(appearance)-ready")

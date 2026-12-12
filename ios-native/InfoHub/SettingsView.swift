@@ -587,10 +587,16 @@ struct LoginView: View {
                                 errorMessage
                                 TimelineView(.periodic(from: .now, by: 1)) { timeline in
                                     let remaining = flow.remaining(at: timeline.date)
-                                    let resume = flow.canResume(at: timeline.date)
-                                    primaryButton(resume ? "输入验证码" : remaining > 0 ? "\(remaining) 秒后重发" : "发送验证码",
-                                                  enabled: flow.canContinue(at: timeline.date), loading: flow.operation == .sendCode,
-                                                  identifier: "login-send-code", action: sendCode)
+                                    let action: (title: String, symbol: String) = if flow.canResume(at: timeline.date) {
+                                        ("输入验证码", "arrow.right")
+                                    } else if remaining > 0 {
+                                        ("\(remaining) 秒后重发", "clock")
+                                    } else {
+                                        ("发送验证码", "paperplane.fill")
+                                    }
+                                    primaryButton(action.title, systemImage: action.symbol, enabled: flow.canContinue(at: timeline.date),
+                                                  loading: flow.operation == .sendCode, action: sendCode)
+                                        .accessibilityIdentifier("login-send-code")
                                 }
                             } else {
                                 Text("已发送至 \(flow.sentEmail ?? "")")
@@ -598,8 +604,9 @@ struct LoginView: View {
                                     .accessibilityIdentifier("login-code-destination")
                                 VerificationCodeInput(code: $flow.code, isFocused: $codeFocused).disabled(flow.busy)
                                 errorMessage
-                                primaryButton("登录", enabled: flow.canSignIn, loading: flow.operation == .signIn,
-                                              identifier: "login-submit", action: signIn)
+                                primaryButton("登录", systemImage: "arrow.right", enabled: flow.canSignIn,
+                                              loading: flow.operation == .signIn, action: signIn)
+                                    .accessibilityIdentifier("login-submit")
                                 resendCodeButton.frame(maxWidth: .infinity)
                             }
                         }.padding(.horizontal, 24)
@@ -643,21 +650,32 @@ struct LoginView: View {
                 .fixedSize(horizontal: false, vertical: true).accessibilityIdentifier("login-error")
         }
     }
-    private func primaryButton(_ title: String, enabled: Bool, loading: Bool, identifier: String, action: @escaping () -> Void) -> some View {
-        HStack(spacing: 12) {
-            Text(title).font(.body.weight(.semibold)).foregroundStyle(enabled || loading ? Color.primary : Color.secondary)
-                .accessibilityHidden(true)
-            Spacer()
-            Button(action: action) {
-                Group {
-                    if loading { ProgressView().tint(.white) }
-                    else { Image(systemName: identifier == "login-submit" ? "arrow.right" : "paperplane.fill") }
-                }.font(.body.weight(.semibold)).frame(width: 52, height: 52)
-                    .foregroundStyle(enabled || loading ? Color.white : Color.secondary)
-                    .background(enabled || loading ? Color.infoHubSelection : Color(uiColor: .tertiarySystemFill), in: Circle())
-                    .contentShape(Circle())
-            }.disabled(!enabled).accessibilityLabel(title).accessibilityIdentifier(identifier)
-        }.frame(minHeight: 54)
+    // The label already styles disabled and busy states. Only dim it while pressed.
+    private struct LoginActionStyle: ButtonStyle {
+        func makeBody(configuration: Configuration) -> some View {
+            configuration.label.opacity(configuration.isPressed ? 0.72 : 1)
+        }
+    }
+    private func primaryButton(_ title: String, systemImage: String, enabled: Bool, loading: Bool,
+                               action: @escaping () -> Void) -> some View {
+        let label = loading ? (flow.step == .email ? "正在发送" : "正在登录") : title
+        return Button(action: action) {
+            HStack(spacing: 8) {
+                if loading { ProgressView().tint(.white) }
+                else { Image(systemName: systemImage).imageScale(.small) }
+                Text(label).multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
+            }
+            .font(.body.weight(.semibold))
+            .foregroundStyle(enabled || loading ? Color.white : Color(uiColor: .secondaryLabel))
+            .padding(.horizontal, 16).padding(.vertical, 12)
+            .frame(maxWidth: .infinity, minHeight: 56)
+            .background(enabled || loading ? Color.infoHubSelection : Color(uiColor: .tertiarySystemFill),
+                        in: .rect(cornerRadius: 14))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(LoginActionStyle())
+        .disabled(!enabled || loading)
+        .accessibilityLabel(label)
     }
     private func inputSurface<Content: View>(active: Bool, @ViewBuilder content: () -> Content) -> some View {
         content().font(.body).padding(.horizontal, 16).padding(.vertical, 16).frame(minHeight: 56)
@@ -667,17 +685,20 @@ struct LoginView: View {
     private var resendCodeButton: some View {
         TimelineView(.periodic(from: .now, by: 1)) { timeline in
             let remaining = flow.remaining(at: timeline.date)
-            let title = remaining > 0 ? "\(remaining) 秒后重发" : "重新发送验证码"
-            HStack {
-                Text(title).font(.subheadline.weight(.semibold)).accessibilityHidden(true)
-                Spacer()
-                Button { sendCode() } label: {
-                    Group {
-                        if flow.operation == .sendCode { ProgressView().controlSize(.small) }
-                        else { Image(systemName: "arrow.clockwise") }
-                    }.frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
-                }.disabled(flow.busy || remaining > 0).accessibilityLabel(title).accessibilityIdentifier("login-resend-code")
-            }.foregroundStyle(!flow.busy && remaining == 0 ? Color.primary : Color.secondary)
+            let sending = flow.operation == .sendCode
+            let title = sending ? "正在发送" : remaining > 0 ? "\(remaining) 秒后重发" : "重新发送验证码"
+            Button { sendCode() } label: {
+                HStack(spacing: 6) {
+                    if sending { ProgressView().controlSize(.small) }
+                    else { Image(systemName: "arrow.clockwise") }
+                    Text(title).monospacedDigit()
+                }
+                .font(.subheadline.weight(.medium))
+                .foregroundStyle(!flow.busy && remaining == 0 ? Color.primary : Color.secondary)
+                .frame(minHeight: 44).contentShape(Rectangle())
+            }
+            .buttonStyle(LoginActionStyle())
+            .disabled(flow.busy || remaining > 0).accessibilityLabel(title).accessibilityIdentifier("login-resend-code")
         }
     }
     private var consent: some View {
@@ -737,6 +758,9 @@ struct LoginView: View {
         // Explicit UI-test fixtures never send email or write credentials; absent in release builds.
         if let fixture = ProcessInfo.processInfo.environment["INFOHUB_UI_TEST_LOGIN"], ["success", "send-error", "sign-in-error"].contains(fixture) {
             if fixture == "send-error" { throw APIError.message("验证码发送失败，请重试") }
+            if ProcessInfo.processInfo.environment["INFOHUB_UI_TEST_SLOW_DELIVERY"] == "1" {
+                try await Task.sleep(for: .seconds(3))
+            }
             return
         }
         #endif
