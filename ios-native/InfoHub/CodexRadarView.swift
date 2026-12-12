@@ -11,7 +11,7 @@ struct CodexRadarContent: View {
     ]), index: 0)
 
     var body: some View {
-        LazyVStack(alignment: .leading, spacing: 9) {
+        LazyVStack(alignment: .leading, spacing: store.feedDensity.spacing(9)) {
             heading
             if let radar = store.codexRadar {
                 if store.channelErrors[CodexRadar.code] != nil {
@@ -34,18 +34,18 @@ struct CodexRadarContent: View {
                     Button("重新加载") { Task { await store.refresh() } }
                 }
             }
-        }.padding(.horizontal, 16).padding(.top, 12)
+        }.padding(.horizontal, 16).padding(.top, store.feedDensity.spacing(12))
     }
 
     private func modelRow(_ model: CodexRadar.Model, efforts: [String], accent: Color) -> some View {
-        let columnWidth = effortColumnWidth * (store.readingSize == "large" ? 1.2 : 1)
+        let columnWidth = effortColumnWidth * store.readingScale
         let columns = [GridItem(.adaptive(minimum: columnWidth), spacing: 4)]
-        return VStack(alignment: .leading, spacing: 5) {
+        return VStack(alignment: .leading, spacing: store.feedDensity.spacing(5)) {
             HStack(spacing: 7) {
                 Capsule().fill(accent).frame(width: 3, height: 15).accessibilityHidden(true)
                 Text(model.title).channelText(15, weight: .semibold)
             }.accessibilityAddTraits(.isHeader)
-            LazyVGrid(columns: columns, alignment: .leading, spacing: 5) {
+            LazyVGrid(columns: columns, alignment: .leading, spacing: store.feedDensity.spacing(5)) {
                 ForEach(efforts, id: \.self) { effort in
                     RadarCell(modelTitle: model.title, effort: effort, point: model.pointsByEffort[effort], accent: accent)
                         .accessibilityIdentifier("radar-\(model.id)-\(effort)")

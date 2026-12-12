@@ -190,8 +190,21 @@ private actor RSSUITestAPI {
             response = ProcessInfo.processInfo.environment["INFOHUB_UI_TEST_PLAYER"] == "1"
                 ? #"[{"channelCode":"xiaoyuzhou","title":"小宇宙","isAppEnabled":true,"enable":true}]"#
                 : #"[{"channelCode":"sina","title":"微博","isAppEnabled":true,"enable":true}]"#
-        case "rss-news":
-            response = scenario == "feed" ? #"[{"rssUrl":"https://example.org/a.xml","originLink":"https://example.org/","items":[{"title":"第一篇测试新闻，较长的标题也应该完整展示","link":"https://example.org/article-1","description":"<p>这是一段用于卡片视图的测试摘要。</p>","publishDate":"2026-10-29T10:00:00Z"},{"title":"第二篇测试新闻","link":"https://example.org/article-2","publishDate":"2026-10-29T09:00:00Z"}]},{"rssUrl":"https://example.org/b.xml","items":[{"title":"另一个频道的测试新闻","link":"https://example.org/article-3","publishDate":"2026-10-29T08:00:00Z"}]}]"# : "[]"
+        case "rss-news" where scenario == "feed":
+            response = #"""
+            [
+              {"rssUrl":"https://example.org/a.xml","originLink":"https://example.org/","items":[
+                {"title":"第一篇测试新闻，较长的标题也应该完整展示","link":"https://example.invalid/article-1","description":"<p>这是一段用于卡片视图的测试摘要。</p>","publishDate":"2026-10-29T10:00:00Z"},
+                {"title":"第二篇测试新闻","link":"https://example.invalid/article-2","publishDate":"2026-10-29T09:00:00Z"}
+              ]},
+              {"rssUrl":"https://example.org/b.xml","originLink":"https://example.invalid/","items":[
+                {"title":"另一个频道的测试新闻","link":"https://example.invalid/article-3","thumbnail":"cover-1.jpg","publishDate":"2026-10-29T08:00:00Z"},
+                {"title":"第二篇图文报道，较长标题在缩略图旁最多占用两行","link":"https://example.invalid/article-4","thumbnail":"cover-2.jpg","publishDate":"2026-10-28T08:00:00Z"},
+                {"title":"没有发布日期的报道","link":"https://example.invalid/article-5","thumbnail":"cover-3.jpg"}
+              ]}
+            ]
+            """#
+        case "rss-news": response = "[]"
         case "user/sign-in" where ProcessInfo.processInfo.environment["INFOHUB_UI_TEST_LOGIN_STATE"] == "1":
             response = #"{"accessToken":"fixture-token"}"#
         case "user/me" where ProcessInfo.processInfo.environment["INFOHUB_UI_TEST_LOGIN_STATE"] == "1":
@@ -200,7 +213,12 @@ private actor RSSUITestAPI {
             }
             return fixtureUserInfo()
         case "normal-news" where ProcessInfo.processInfo.environment["INFOHUB_UI_TEST_PLAYER"] == "1":
-            response = #"{"xiaoyuzhou":[{"title":"测试播客","author":"测试频道","mediaUrl":"https://audio.invalid/episode.mp3","duration":3600}]}"#
+            response = #"""
+            {"xiaoyuzhou":[
+              {"title":"测试播客","author":"测试频道","mediaUrl":"https://audio.invalid/episode.mp3","duration":3600},
+              {"title":"第二期节目，较长的标题会自然换行","author":"测试频道","mediaUrl":"https://audio.invalid/episode-2.mp3","duration":1800}
+            ]}
+            """#
         case "normal-news" where ProcessInfo.processInfo.environment["INFOHUB_UI_TEST_WEIBO"] == "1":
             response = #"{"sina":[{"title":"这是一条很长的微博热搜标题，用于确认列表只显示一行，并且热度数字完整保留在右侧","link":"https://example.org/weibo-1","properties":{"viewers":2014000}},{"title":"短标题","link":"https://example.org/weibo-2","properties":{"viewers":959000}}]}"#
         case "news/artificial-analysis" where ProcessInfo.processInfo.environment["INFOHUB_UI_TEST_ANALYSIS"] == "1":

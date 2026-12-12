@@ -9,6 +9,7 @@ struct SubscriptionsView: View {
     private let horizontalInset: CGFloat = 24
 
     var body: some View {
+        let inset = store.feedDensity.spacing(12)
         ScrollViewReader { proxy in
         List {
             Section {
@@ -29,8 +30,8 @@ struct SubscriptionsView: View {
                             get: { channel.enabled },
                             set: { store.setChannelEnabled($0, id: channel.id) }
                         )).labelsHidden().disabled(!channel.supported)
-                    }.padding(.vertical, 6)
-                        .listRowInsets(EdgeInsets(top: 12, leading: horizontalInset, bottom: 12, trailing: horizontalInset))
+                    }.padding(.vertical, store.feedDensity.spacing(6))
+                        .listRowInsets(EdgeInsets(top: inset, leading: horizontalInset, bottom: inset, trailing: horizontalInset))
                         .listRowBackground(Color.clear)
                         .swipeActions {
                             if channel.isRSS {
@@ -115,7 +116,8 @@ struct RSSRecommendationsView: View {
     }
 
     private var recommendationList: some View {
-        List {
+        let inset = store.feedDensity.spacing(8)
+        return List {
             if loading && recommendations.isEmpty {
                 ProgressView("加载精选推荐…").frame(maxWidth: .infinity, minHeight: 120).listRowSeparator(.hidden)
             } else if let loadError, recommendations.isEmpty {
@@ -130,7 +132,7 @@ struct RSSRecommendationsView: View {
             }
             ForEach(Array(recommendations.enumerated()), id: \.offset) { _, recommendation in
                 recommendationRow(recommendation)
-                    .listRowInsets(EdgeInsets(top: 8, leading: 24, bottom: 8, trailing: 20))
+                    .listRowInsets(EdgeInsets(top: inset, leading: 24, bottom: inset, trailing: 20))
                     .listRowSeparator(.hidden).listRowBackground(Color.clear)
             }
             if let loadError, !recommendations.isEmpty { Text(loadError).foregroundStyle(.red) }
@@ -184,7 +186,7 @@ struct RSSRecommendationsView: View {
                 .disabled(subscribed || busy)
                 .accessibilityLabel("\(subscribed ? "已订阅" : "订阅") \(title)")
                 .accessibilityIdentifier("rss-subscribe-\(identifier)")
-        }.frame(minHeight: 52)
+        }.frame(minHeight: store.feedDensity == .compact ? 46 : 52)
     }
     private func loadRecommendations() async {
         loading = true

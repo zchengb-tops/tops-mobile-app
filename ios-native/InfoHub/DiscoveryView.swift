@@ -306,7 +306,7 @@ struct ChannelFeed: View, Equatable {
                 ScrollView {
                     LazyVStack(spacing: 0) { feedContent(viewportSize: viewport.size) }
                         .background(FeedScrollAnchor(controller: scrollController).frame(width: 0, height: 0))
-                        .padding(.top, channel.code == "history" ? 20 : 4).padding(.bottom, channel.code == "stock" ? 0 : 24)
+                        .padding(.top, channel.code == "history" ? density.spacing(20) : 4).padding(.bottom, channel.code == "stock" ? 0 : 24)
                         .id("feed-top-\(channel.id)")
                         .onGeometryChange(for: Bool.self) { geometry in
                             geometry.frame(in: .named("feed-scroll-\(channel.id)")).minY < -240
@@ -381,7 +381,7 @@ struct ChannelFeed: View, Equatable {
             CodexRadarContent()
         } else {
             if channel.code == "arena" {
-                VStack(alignment: .leading, spacing: 8) {
+                VStack(alignment: .leading, spacing: density.spacing(8)) {
                     ViewThatFits(in: .horizontal) {
                         HStack { arenaTitle; Spacer(minLength: 8); methodology }
                         VStack(alignment: .leading, spacing: 4) { arenaTitle; methodology }
@@ -396,7 +396,7 @@ struct ChannelFeed: View, Equatable {
                         Text("Models").tag("rank"); Text("Labs").tag("lab")
                     }.pickerStyle(.segmented).frame(maxWidth: dynamicTypeSize.isAccessibilitySize ? .infinity : 148)
                         .frame(maxWidth: .infinity, alignment: .trailing).padding(.top, 4)
-                }.frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 20).padding(.top, 16)
+                }.frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 20).padding(.top, density.spacing(16))
             }
             let feedItems = store.items(for: channel)
             let items = channel.code == "arena" ? feedItems.filter { $0.properties["section"].text == arenaSection } : feedItems
@@ -415,7 +415,7 @@ struct ChannelFeed: View, Equatable {
                     Text("*更新于 \(items.first?.stockUpdateTime ?? "未知时间") 北京")
                         .channelText(12).foregroundStyle(.secondary).multilineTextAlignment(.trailing)
                         .frame(maxWidth: .infinity, alignment: .trailing)
-                        .padding(.horizontal, 20).padding(.vertical, 12).accessibilityIdentifier("stock-updated")
+                        .padding(.horizontal, 20).padding(.vertical, density.spacing(12)).accessibilityIdentifier("stock-updated")
                     StockMap(items: items).padding(.horizontal, 16)
                 }
                 // The measured footer already includes its top inset; reserve only the feed's top clearance.
@@ -424,11 +424,11 @@ struct ChannelFeed: View, Equatable {
                 if channel.code == ApplePodcasts.code && !channel.isRSS {
                     Text("中国区热门单集").channelText(14, weight: .medium).foregroundStyle(.secondary)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.horizontal, 20).padding(.top, 16)
+                        .padding(.horizontal, 20).padding(.top, density.spacing(16))
                         .accessibilityAddTraits(.isHeader)
                 }
                 if channel.code == "tiobe" {
-                    TiobeRow(item: nil).padding(.horizontal, 20).padding(.vertical, 12)
+                    TiobeRow(item: nil).padding(.horizontal, 20).padding(.vertical, density.spacing(12))
                     Divider().padding(.horizontal, 20)
                 }
                 let isRSS = channel.isRSS
@@ -465,7 +465,7 @@ struct ChannelFeed: View, Equatable {
         if showsCard {
             RSSCard(item: item, feedURL: store.rss[channel.rssURL]["originLink"].text.nilIfEmpty ?? channel.rssURL,
                     showsTime: showsTime, viewportWidth: viewportWidth)
-                .padding(.horizontal, RSSCard.horizontalInset).padding(.vertical, 5)
+                .padding(.horizontal, RSSCard.horizontalInset).padding(.vertical, density.spacing(5))
                 .accessibilityIdentifier("rss-card-\(channel.id)-\(item.index)")
         } else {
             NewsRow(item: item, channel: channel.isRSS ? "rss" : channel.code, density: density, rssShowsTime: showsTime)
@@ -499,7 +499,7 @@ private struct ChannelTextStyle: ViewModifier {
         self.weight = weight; self.family = family
     }
     func body(content: Content) -> some View {
-        let points = size * (store.readingSize == "small" ? 0.8 : store.readingSize == "large" ? 1.2 : 1)
+        let points = size * store.readingScale
         let font = family.map { Font.custom($0, fixedSize: points) } ?? .system(size: points, weight: weight)
         let metrics = family.flatMap { UIFont(name: $0, size: points) } ?? .systemFont(ofSize: points)
         content.font(font).lineSpacing(max(0, points * leading - metrics.lineHeight))
@@ -519,6 +519,8 @@ extension View {
     func channelText(_ size: CGFloat, weight: Font.Weight = .regular, lineHeight: CGFloat? = nil, family: String? = nil) -> some View {
         modifier(ChannelTextStyle(size, weight: weight, lineHeight: lineHeight, family: family))
     }
+
+    func rssCardSurface() -> some View { modifier(RSSCardSurface()) }
 }
 
 // Keep overview covers at 3:2 while longer text determines the row height independently.
@@ -526,7 +528,7 @@ struct OverviewArticleLayout: Layout {
     var coverFirst = true
     var spacing: CGFloat = 14
     var coverTopInset: CGFloat = 0
-    private let coverWidth: CGFloat = 140
+    var coverWidth: CGFloat = 140
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
         guard subviews.count == 2 else { return subviews.first?.sizeThatFits(proposal) ?? .zero }
@@ -561,24 +563,39 @@ private func rssPublicationText(_ date: Date?, showsTime: Bool) -> String {
     return formatter.string(from: date)
 }
 
+private struct RSSCardSurface: ViewModifier {
+    @Environment(\.colorScheme) private var colorScheme
+
+    func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 12)
+        content.background(Color(uiColor: .secondarySystemGroupedBackground), in: shape)
+            .overlay {
+                shape.strokeBorder(Color.primary.opacity(colorScheme == .dark ? 0.12 : 0.08), lineWidth: 1)
+                    .allowsHitTesting(false)
+            }
+    }
+}
+
 private struct RSSCard: View {
     static let horizontalInset: CGFloat = 16
-    private let contentInset: CGFloat = 12
+    @Environment(AppStore.self) private var store
 
     let item: NewsItem
     let feedURL: String
     let showsTime: Bool
     let viewportWidth: CGFloat
-    @Environment(\.colorScheme) private var colorScheme
     var body: some View {
+        let density = store.feedDensity
+        let contentInset = density.spacing(12)
+        let coverFraction: CGFloat = density == .compact ? 0.32 : 0.4
         NavigationLink(value: item) {
             let thumbnail = item.rssThumbnail(feedURL: feedURL)
-            HStack(spacing: 14) {
+            HStack(spacing: density.spacing(14)) {
                 if let thumbnail {
                     Color.clear
                         .aspectRatio(1.5, contentMode: .fit)
                         .containerRelativeFrame(.horizontal) { width, _ in
-                            min(168, max(0, width - 2 * (Self.horizontalInset + contentInset)) * 0.4)
+                            min(168, max(0, width - 2 * (Self.horizontalInset + contentInset)) * coverFraction)
                         }
                         .overlay {
                             Artwork(url: thumbnail, symbol: "photo", showsLoadingSkeleton: true)
@@ -588,7 +605,7 @@ private struct RSSCard: View {
                 let parts = item.rssTitleParts
                 let date = rssPublicationText(item.publicationDate, showsTime: showsTime)
                 let summary = item.rssCardSummary
-                VStack(alignment: .leading, spacing: 6) {
+                VStack(alignment: .leading, spacing: density.spacing(6)) {
                     if let topic = parts.topic {
                         HStack(spacing: 6) {
                             Circle().fill(.orange).frame(width: 5, height: 5).accessibilityHidden(true)
@@ -611,9 +628,8 @@ private struct RSSCard: View {
                             .monospacedDigit().foregroundStyle(.secondary)
                     }
                 }.frame(maxWidth: .infinity, alignment: .leading)
-            }.padding(contentInset).frame(maxWidth: .infinity, minHeight: 72, alignment: .leading)
-                .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 12))
-                .overlay { RoundedRectangle(cornerRadius: 12).strokeBorder(Color.primary.opacity(colorScheme == .dark ? 0.12 : 0.08), lineWidth: 1) }
+            }.padding(contentInset).frame(maxWidth: .infinity, minHeight: density == .compact ? 56 : 72, alignment: .leading)
+                .rssCardSurface()
                 .contentShape(Rectangle())
         }.buttonStyle(.plain)
             .contextMenu { if let url = item.url { ShareLink(item: url, subject: Text(item.title)); Link("在浏览器打开", destination: url) } }
@@ -632,7 +648,7 @@ private struct RSSHeadlineWithTimestamp: View {
 
     var body: some View {
         let title = headline.split(whereSeparator: \.isNewline).joined(separator: " ")
-        let scale: CGFloat = store.readingSize == "small" ? 0.8 : store.readingSize == "large" ? 1.2 : 1
+        let scale = store.readingScale
         let font = UIFont.systemFont(ofSize: headlineSize * scale)
         let tagFont = UIFont.monospacedDigitSystemFont(ofSize: tagSize * scale, weight: .regular)
         let reservedWidth = (date as NSString).size(withAttributes: [.font: tagFont]).width + 2 * tagInset + tagSpacing
@@ -671,10 +687,17 @@ private struct RSSHeadlineWithTimestamp: View {
 }
 
 struct NewsRow: View {
+    enum RSSStyle {
+        case list
+        case headline(Int)
+        case article(URL)
+    }
+
     let item: NewsItem
     let channel: String
     var density: FeedDensity = .standard
     var rssShowsTime = false
+    var rssStyle: RSSStyle = .list
     var source: Channel? = nil
     var isOverview = false
     @Environment(AppStore.self) private var store
@@ -683,13 +706,14 @@ struct NewsRow: View {
     @Environment(\.colorScheme) private var colorScheme
     @ScaledMetric(relativeTo: .body) private var rankDiameter = 22.0
     @ScaledMetric(relativeTo: .body) private var sourceFontSize = 11.0
+    private var overviewCoverWidth: CGFloat { density == .compact ? 112 : 140 }
     private var overviewCoverTopInset: CGFloat {
-        let points = sourceFontSize * (store.readingSize == "small" ? 0.8 : store.readingSize == "large" ? 1.2 : 1)
+        let points = sourceFontSize * store.readingScale
         // Trim the source button's invisible top padding, not its 44pt touch target.
         return max(0, (44 - max(15, UIFont.systemFont(ofSize: points).lineHeight)) / 2)
     }
     private var titleSize: CGFloat {
-        if channel == "rss" && source == nil { return 15 }
+        if channel == "rss" { return 15 }
         return ["36kr", "nnGroup", "bilibili"].contains(channel) ? 14 : channel == "arena" ? 13 : 16
     }
     private var titleWeight: Font.Weight { ["36kr", "nnGroup"].contains(channel) ? .medium : channel == "arena" ? .semibold : .regular }
@@ -719,13 +743,22 @@ struct NewsRow: View {
         row
         .contextMenu { if let url = item.url { ShareLink(item: url, subject: Text(item.title)); Link("在浏览器打开", destination: url) } }
     }
+    private var verticalInset: CGFloat {
+        switch channel {
+        case "rss", "history": return 0
+        case "sina" where isOverview && !dynamicTypeSize.isAccessibilitySize: return 0
+        case "sina": return density == .compact ? 0 : density == .spacious ? 12 : 2
+        default: return density.spacing(source != nil ? 8 : density == .spacious ? 24 : 16)
+        }
+    }
     private var row: some View {
         HStack(alignment: .center, spacing: 10) {
             if source != nil {
-                content.frame(maxWidth: .infinity, alignment: .leading)
+                content.frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, verticalInset)
             } else {
                 NavigationLink(value: item) {
-                    content.frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
+                    content.padding(.vertical, verticalInset)
+                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).contentShape(Rectangle())
                 }.buttonStyle(.plain)
             }
             if item.audio != nil {
@@ -749,9 +782,7 @@ struct NewsRow: View {
                         .frame(width: 44, height: 44).contentShape(Rectangle())
                 }.buttonStyle(.plain).accessibilityLabel("在 Apple Podcasts 播放")
             }
-        }.padding(.horizontal, channel == "history" ? 24 : 20)
-            .padding(.vertical, isOverview && channel == "sina" && !dynamicTypeSize.isAccessibilitySize ? 0 :
-                        source != nil ? 8 : channel == "history" ? 0 : channel == "rss" ? 0 : channel == "sina" ? (density == .spacious ? 12 : 2) : (density == .compact ? 10 : density == .spacious ? 24 : 16))
+        }.padding(.horizontal, channel == "rss" && isOverview ? 0 : channel == "history" ? 24 : 20)
     }
     @ViewBuilder private func articleCopy<Copy: View>(@ViewBuilder _ copy: () -> Copy) -> some View {
         if let source {
@@ -759,7 +790,7 @@ struct NewsRow: View {
                 Button { store.openOverviewSource(source) } label: {
                     HStack(spacing: 6) {
                         ChannelIcon(channel: source).frame(width: 15, height: 15)
-                        Text(source.title).channelText(11).foregroundStyle(.secondary)
+                        Text(source.title).channelText(11).foregroundStyle(.secondary).lineLimit(source.isRSS ? 1 : nil)
                     }.frame(minWidth: 44, minHeight: 44, alignment: .leading).contentShape(Rectangle())
                 }.buttonStyle(.plain).accessibilityLabel("查看\(source.title)频道")
                     .accessibilityIdentifier("featured-source-\(source.id)-\(item.index)")
@@ -768,17 +799,18 @@ struct NewsRow: View {
         } else { copy() }
     }
     @ViewBuilder private func articleCover<Cover: View>(@ViewBuilder _ cover: () -> Cover) -> some View {
-        if source != nil {
+        if let source {
             NavigationLink(value: item) { cover() }.buttonStyle(.plain)
                 .accessibilityLabel("阅读\(item.title)")
-                .accessibilityIdentifier("featured-cover-\(channel)-\(item.index)")
+                .accessibilityIdentifier("featured-cover-\(source.id)-\(item.index)")
         } else { cover() }
     }
     private func articleThumbnail<Cover: View>(width: CGFloat, height: CGFloat, cornerRadius: CGFloat, @ViewBuilder _ cover: () -> Cover) -> some View {
         let thumbnail = cover()
         return articleCover {
             // Summary covers retain a common landscape ratio regardless of headline length.
-            Color.clear.frame(width: source == nil ? width : 140, height: source == nil ? height : 140 / 1.5).overlay {
+            Color.clear.frame(width: source == nil ? width : overviewCoverWidth,
+                              height: source == nil ? height : overviewCoverWidth / 1.5).overlay {
                 GeometryReader { geometry in
                     thumbnail.frame(width: geometry.size.width, height: geometry.size.height)
                         .clipShape(.rect(cornerRadius: cornerRadius, style: .continuous))
@@ -789,13 +821,13 @@ struct NewsRow: View {
     @ViewBuilder private var content: some View {
         if channel == "sina" {
             if dynamicTypeSize.isAccessibilitySize {
-                VStack(alignment: .leading, spacing: 5) {
+                VStack(alignment: .leading, spacing: density.spacing(5)) {
                     rank
                     title.lineLimit(isOverview ? nil : 1).fixedSize(horizontal: false, vertical: true)
                     sinaHeat
                 }.frame(maxWidth: .infinity, alignment: .leading)
             } else {
-                let headlineLimit = isOverview ? (density == .spacious ? nil : density == .compact ? 2 : 3) : 1
+                let headlineLimit = isOverview ? (density == .spacious ? nil : 3) : 1
                 HStack(alignment: .center, spacing: 12) {
                     rank
                     title.lineLimit(headlineLimit).truncationMode(.tail)
@@ -810,33 +842,19 @@ struct NewsRow: View {
         } else if channel == "history" {
             HStack(alignment: .top, spacing: 12) {
                 Circle().fill(Color(red: 0.89, green: 0.40, blue: 0.01)).frame(width: 8, height: 8).padding(.top, 6).accessibilityHidden(true)
-                VStack(alignment: .leading, spacing: 8) {
+                VStack(alignment: .leading, spacing: density.spacing(8)) {
                     Text(item.raw["year"].text + "年").channelText(14).foregroundStyle(.secondary)
                     title.fixedSize(horizontal: false, vertical: true)
                     if !item.summary.isEmpty {
                         Text(item.summary).channelText(14, lineHeight: 20).foregroundStyle(.secondary)
-                            .lineLimit(density == .compact && !dynamicTypeSize.isAccessibilitySize ? 2 : nil).fixedSize(horizontal: false, vertical: true)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
                 }.frame(maxWidth: .infinity, alignment: .leading)
-            }.padding(.bottom, 24).background(alignment: .leading) {
+            }.padding(.bottom, density.spacing(24)).background(alignment: .leading) {
                 Rectangle().fill(Color(uiColor: .separator).opacity(0.45)).frame(width: 1).offset(x: 4).accessibilityHidden(true)
             }
         } else if channel == "rss" {
-            articleCopy {
-                HStack(alignment: .firstTextBaseline, spacing: source == nil ? 10 : 12) {
-                    if source == nil { Circle().fill(.orange).frame(width: 6, height: 6).accessibilityHidden(true) }
-                    if source == nil {
-                        title.lineLimit(1).truncationMode(.tail).frame(maxWidth: .infinity, alignment: .leading)
-                            .accessibilityLabel(item.title)
-                        rssDate.fixedSize().layoutPriority(1)
-                    } else if dynamicTypeSize.isAccessibilitySize || density == .spacious {
-                        VStack(alignment: .leading, spacing: 6) { title.fixedSize(horizontal: false, vertical: true); rssDate }
-                    } else {
-                        title.lineLimit(2).frame(maxWidth: .infinity, alignment: .leading)
-                        rssDate.fixedSize()
-                    }
-                }.frame(minHeight: 44)
-            }
+            rssContent
         } else if channel == "sspai", density != .spacious, !dynamicTypeSize.isAccessibilitySize {
             // Keep the original image-left reading layout; density changes composition, not type size.
             articleLayout() {
@@ -847,7 +865,7 @@ struct NewsRow: View {
                     }
                 }
                 articleCopy {
-                    VStack(alignment: .leading, spacing: density == .compact ? 8 : 12) {
+                    VStack(alignment: .leading, spacing: density.spacing(12)) {
                         title.lineLimit(3).fixedSize(horizontal: false, vertical: true)
                             .accessibilityIdentifier("sspai-title-\(item.index)")
                         editorialMetadata
@@ -855,7 +873,7 @@ struct NewsRow: View {
                 }
             }.fixedSize(horizontal: false, vertical: source != nil)
         } else if ["sspai", "bilibili", "36kr"].contains(channel), density == .spacious || dynamicTypeSize.isAccessibilitySize {
-            VStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: density.spacing(12)) {
                 if item.image != nil {
                     articleCover {
                         GeometryReader { geometry in
@@ -866,7 +884,7 @@ struct NewsRow: View {
                     }
                 }
                 articleCopy {
-                    VStack(alignment: .leading, spacing: 12) {
+                    VStack(alignment: .leading, spacing: density.spacing(12)) {
                         title.lineLimit(dynamicTypeSize.isAccessibilitySize || density == .spacious ? nil : 3)
                             .fixedSize(horizontal: false, vertical: true).accessibilityIdentifier("\(channel)-title-\(item.index)")
                         if channel == "36kr" { krMetadata } else { editorialMetadata }
@@ -883,7 +901,7 @@ struct NewsRow: View {
                 Artwork(url: item.image, symbol: "play.rectangle")
                     .frame(width: density == .compact ? 108 : 150, height: density == .compact ? 66 : 90)
                     .clipShape(.rect(cornerRadius: 8))
-                VStack(alignment: .leading, spacing: 8) {
+                VStack(alignment: .leading, spacing: density.spacing(8)) {
                     title.lineLimit(2).fixedSize(horizontal: false, vertical: true)
                     Spacer(minLength: 0)
                     editorialMetadata
@@ -902,9 +920,9 @@ struct NewsRow: View {
                     }
                 }
                 articleCopy {
-                    VStack(alignment: .leading, spacing: 8) {
+                    VStack(alignment: .leading, spacing: density.spacing(8)) {
                         title.lineLimit(2).fixedSize(horizontal: false, vertical: true)
-                        if !isOverview, !item.summary.isEmpty, density != .compact {
+                        if !isOverview, !item.summary.isEmpty {
                             Text(item.summary).channelText(12, lineHeight: 16).foregroundStyle(.secondary).lineLimit(1)
                                 .accessibilityIdentifier("36kr-summary-\(item.index)")
                         }
@@ -919,7 +937,7 @@ struct NewsRow: View {
                     Artwork(url: item.image, symbol: "headphones").frame(width: size, height: size)
                         .clipShape(.rect(cornerRadius: channel == ApplePodcasts.code ? 10 : 4))
                 }
-                VStack(alignment: .leading, spacing: 6) {
+                VStack(alignment: .leading, spacing: density.spacing(6)) {
                     title.lineLimit(dynamicTypeSize.isAccessibilitySize || density == .spacious ? nil : 2).fixedSize(horizontal: false, vertical: true).foregroundStyle(.primary)
                     if channel == ApplePodcasts.code {
                         HStack(spacing: 8) {
@@ -940,7 +958,7 @@ struct NewsRow: View {
                 if !dynamicTypeSize.isAccessibilitySize { rank }
                 Artwork(url: item.image, symbol: "film").frame(width: density == .compact ? 56 : 80, height: density == .compact ? 84 : 120)
                     .clipShape(.rect(cornerRadius: 8))
-                VStack(alignment: .leading, spacing: 12) {
+                VStack(alignment: .leading, spacing: density.spacing(12)) {
                     if dynamicTypeSize.isAccessibilitySize { rank }
                     title.lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 3).fixedSize(horizontal: false, vertical: true)
                     Text([item.raw["publishDate"].text, item.raw["region"].text, item.raw["type"].text].filter { !$0.isEmpty }.joined(separator: " / "))
@@ -951,11 +969,11 @@ struct NewsRow: View {
         } else if channel == "nnGroup" {
             articleLayout(coverFirst: false, spacing: 12) {
                 articleCopy {
-                    VStack(alignment: .leading, spacing: 6) {
+                    VStack(alignment: .leading, spacing: density.spacing(6)) {
                         title.lineLimit(dynamicTypeSize.isAccessibilitySize || density == .spacious ? nil : 2).fixedSize(horizontal: false, vertical: true)
                         Text([item.raw["publishDate"].text, item.raw["consumingTime"].text].filter { !$0.isEmpty }.joined(separator: " | "))
                             .channelText(14).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                        if !isOverview, !item.summary.isEmpty, density != .compact {
+                        if !isOverview, !item.summary.isEmpty {
                             Text(item.summary).channelText(14, lineHeight: 20).foregroundStyle(.secondary)
                                 .lineLimit(dynamicTypeSize.isAccessibilitySize || density == .spacious ? nil : 3).fixedSize(horizontal: false, vertical: true)
                                 .accessibilityIdentifier("nnGroup-summary-\(item.index)")
@@ -975,14 +993,15 @@ struct NewsRow: View {
         } else {
             HStack(alignment: .center, spacing: 12) {
                 if !dynamicTypeSize.isAccessibilitySize { rank }
-                VStack(alignment: .leading, spacing: 5) {
+                VStack(alignment: .leading, spacing: density.spacing(5)) {
                     if dynamicTypeSize.isAccessibilitySize { rank }
-                    title.lineLimit(dynamicTypeSize.isAccessibilitySize || density == .spacious ? nil : density == .compact ? 2 : 4)
+                    title.lineLimit(dynamicTypeSize.isAccessibilitySize || density == .spacious ? nil : 4)
                         .fixedSize(horizontal: false, vertical: true)
                     Text(item.properties["metrics"].text).channelText(14).foregroundStyle(.secondary)
                 }.frame(maxWidth: .infinity, alignment: .leading)
                 if let image = item.image, image.absoluteString != "https://zchengb-images.oss-cn-shenzhen.aliyuncs.com/1.jpeg", !dynamicTypeSize.isAccessibilitySize {
-                    Artwork(url: image).frame(width: 60, height: 60).clipShape(.rect(cornerRadius: 4))
+                    let side: CGFloat = density == .compact ? 48 : 60
+                    Artwork(url: image).frame(width: side, height: side).clipShape(.rect(cornerRadius: 4))
                 }
             }
         }
@@ -990,7 +1009,8 @@ struct NewsRow: View {
     private func articleLayout<Content: View>(coverFirst: Bool = true, spacing: CGFloat = 14,
                                             @ViewBuilder content: () -> Content) -> some View {
         let layout = source == nil ? AnyLayout(HStackLayout(alignment: .center, spacing: spacing)) :
-            AnyLayout(OverviewArticleLayout(coverFirst: coverFirst, spacing: spacing, coverTopInset: overviewCoverTopInset))
+            AnyLayout(OverviewArticleLayout(coverFirst: coverFirst, spacing: spacing, coverTopInset: overviewCoverTopInset,
+                                            coverWidth: overviewCoverWidth))
         return layout { content() }
     }
     private var krMetadata: some View {
@@ -1004,8 +1024,47 @@ struct NewsRow: View {
     }
     private var krAuthor: some View { Label(item.properties["author"].text, systemImage: "person") }
     private var krTime: some View { Label(publicationTime(item.properties.first("publishDate", "publishTime")), systemImage: "clock").monospacedDigit() }
-    private var rssDate: some View {
-        Text(rssPublicationText(item.publicationDate, showsTime: rssShowsTime)).channelText(source == nil ? 12 : 14).monospacedDigit().foregroundStyle(.secondary)
+    @ViewBuilder private var rssContent: some View {
+        switch rssStyle {
+        case .list:
+            HStack(alignment: .firstTextBaseline, spacing: density == .compact ? 8 : 10) {
+                Circle().fill(.orange).frame(width: 6, height: 6).accessibilityHidden(true)
+                title.lineLimit(1).truncationMode(.tail).frame(maxWidth: .infinity, alignment: .leading)
+                    .accessibilityLabel(item.title)
+                Text(rssPublicationText(item.publicationDate, showsTime: rssShowsTime))
+                    .channelText(12).monospacedDigit().foregroundStyle(.secondary).fixedSize().layoutPriority(1)
+            }.frame(minHeight: 44)
+        case .headline(let rank):
+            HStack(alignment: .firstTextBaseline, spacing: density == .compact ? 8 : 10) {
+                Text(String(rank)).channelText(14, weight: .medium).monospacedDigit()
+                    .foregroundStyle(rssRankColor(rank)).frame(width: 18)
+                title.lineLimit(1).truncationMode(.tail).frame(maxWidth: .infinity, alignment: .leading)
+                    .accessibilityLabel(item.title)
+            }.frame(minHeight: 44)
+        case .article(let thumbnail):
+            articleLayout {
+                articleThumbnail(width: 140, height: 140 / 1.5, cornerRadius: 10) {
+                    Artwork(url: thumbnail, symbol: "photo", showsLoadingSkeleton: true)
+                }
+                articleCopy {
+                    VStack(alignment: .leading, spacing: density.spacing(6)) {
+                        title.lineLimit(2).fixedSize(horizontal: false, vertical: true)
+                        if let date = item.publicationDate {
+                            Text(rssPublicationText(date, showsTime: false))
+                                .channelText(12).monospacedDigit().foregroundStyle(.secondary)
+                        }
+                    }.frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                }
+            }
+        }
+    }
+    private func rssRankColor(_ rank: Int) -> Color {
+        switch rank {
+        case 1: Color(red: 0.76, green: 0.39, blue: 0.37)
+        case 2: Color(red: 0.69, green: 0.54, blue: 0.26)
+        case 3: Color(red: 0.40, green: 0.53, blue: 0.57)
+        default: .secondary
+        }
     }
     @ViewBuilder private var movieRating: some View {
         if item.ratingStars.isEmpty {
@@ -1013,7 +1072,7 @@ struct NewsRow: View {
         } else {
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: 8) { movieStars; Text(item.raw["rate"].text).channelText(14) }.fixedSize(horizontal: true, vertical: false)
-                VStack(alignment: .leading, spacing: 6) { movieStars; Text(item.raw["rate"].text).channelText(14) }
+                VStack(alignment: .leading, spacing: density.spacing(6)) { movieStars; Text(item.raw["rate"].text).channelText(14) }
             }.foregroundStyle(.secondary).accessibilityElement(children: .ignore)
                 .accessibilityLabel("评分 \(item.raw["rate"].text) 分，满分 10 分").accessibilityIdentifier("doubanMovie-rating-\(item.index)")
         }
@@ -1036,11 +1095,11 @@ struct NewsRow: View {
         if channel == "sspai" {
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: 0) { publishDate; Spacer(minLength: 12); editorialCounts }
-                VStack(alignment: .leading, spacing: 6) { publishDate; editorialCounts }
+                VStack(alignment: .leading, spacing: density.spacing(6)) { publishDate; editorialCounts }
             }.channelText(12).monospacedDigit().foregroundStyle(.secondary)
                 .accessibilityElement(children: .combine).accessibilityIdentifier("sspai-metadata-\(item.index)")
         } else {
-            VStack(alignment: .leading, spacing: 6) {
+            VStack(alignment: .leading, spacing: density.spacing(6)) {
                 Label(item.properties["owner"].text, systemImage: "person").channelText(12).lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 1)
                 ViewThatFits(in: .horizontal) {
                     HStack(spacing: 8) { videoViews; videoLikes }.fixedSize(horizontal: true, vertical: false)
@@ -1225,11 +1284,13 @@ private struct FeedScrollAnchor: UIViewRepresentable {
 }
 
 struct StockMap: View {
+    @Environment(AppStore.self) private var store
     let items: [NewsItem]
     var height: CGFloat?
     @Environment(\.colorScheme) private var colorScheme
     var body: some View {
         GeometryReader { geometry in
+            let gap = store.feedDensity.spacing(3)
             let rects = stockRects(items, in: CGRect(origin: .zero, size: geometry.size))
             ZStack(alignment: .topLeading) {
                 ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
@@ -1237,11 +1298,11 @@ struct StockMap: View {
                     let change = item.raw["value"].array.last?.text ?? "0"
                     let value = Double(change) ?? 0
                     NavigationLink(value: item) {
-                        VStack(spacing: 4) {
+                        VStack(spacing: store.feedDensity.spacing(4)) {
                             Text(item.title).channelText(12, weight: .medium, lineHeight: 14).lineLimit(1)
                             Text(change + "%").channelText(12, lineHeight: 14).monospacedDigit().lineLimit(1).minimumScaleFactor(0.7)
                                 .foregroundStyle(stockChangeColor(value, colorScheme: colorScheme))
-                        }.frame(width: max(0, rect.width - 3), height: max(0, rect.height - 3))
+                        }.frame(width: max(0, rect.width - gap), height: max(0, rect.height - gap))
                             .background(stockBackground(value, colorScheme: colorScheme), in: .rect(cornerRadius: 2)).clipped()
                     }.buttonStyle(.plain).offset(x: rect.minX, y: rect.minY)
                         .accessibilityIdentifier("stock-sector-\(item.index)")

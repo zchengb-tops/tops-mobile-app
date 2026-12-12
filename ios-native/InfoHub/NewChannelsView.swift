@@ -5,7 +5,7 @@ struct GithubContent: View {
     @Environment(\.dynamicTypeSize) private var typeSize
     @State private var period = GithubPeriod.daily
     var body: some View {
-        VStack(alignment: .leading, spacing: 20) {
+        VStack(alignment: .leading, spacing: store.feedDensity.spacing(20)) {
             VStack(alignment: .leading, spacing: 4) {
                 if typeSize.isAccessibilitySize {
                     VStack(alignment: .leading, spacing: 8) { heading; periodPicker }
@@ -25,12 +25,12 @@ struct GithubContent: View {
             } else {
                 LazyVStack(spacing: 0) { rows(items) }
             }
-        }.padding(.horizontal, 20).padding(.top, 16)
+        }.padding(.horizontal, 20).padding(.top, store.feedDensity.spacing(16))
     }
     private func rows(_ items: [NewsItem]) -> some View {
         ForEach(items) { item in
             GithubRow(item: item, period: period)
-            if item.id != items.last?.id { Divider().opacity(0.4).padding(.vertical, 16) }
+            if item.id != items.last?.id { Divider().opacity(0.4).padding(.vertical, store.feedDensity.spacing(16)) }
         }
     }
     private var heading: some View {
@@ -47,6 +47,7 @@ struct GithubContent: View {
 }
 
 private struct GithubRow: View {
+    @Environment(AppStore.self) private var store
     let item: NewsItem
     let period: GithubPeriod
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -54,12 +55,12 @@ private struct GithubRow: View {
     @ScaledMetric(relativeTo: .body) private var rankWidth = 26.0
     var body: some View {
         NavigationLink(value: item) {
-            VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: store.feedDensity.spacing(8)) {
                 HStack(alignment: .top, spacing: 10) {
                     Text(item.rank).font(.system(.title2, design: .serif).weight(.medium)).monospacedDigit()
                         .foregroundStyle(rankColor).frame(width: rankWidth, alignment: .leading)
                         .accessibilityIdentifier("github-rank-\(period.id)-\(item.index)")
-                    VStack(alignment: .leading, spacing: 8) {
+                    VStack(alignment: .leading, spacing: store.feedDensity.spacing(8)) {
                         Text(item.title).channelText(16, weight: .semibold).fixedSize(horizontal: false, vertical: true)
                             .accessibilityIdentifier("github-title-\(period.id)-\(item.index)")
                         let description = item.properties["description"].text
@@ -140,7 +141,7 @@ struct AnalysisContent: View {
     @Environment(AppStore.self) private var store
     let scrollToTop: () -> Void
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: store.feedDensity.spacing(12)) {
             Link(destination: URL(string: "https://artificialanalysis.ai/")!) {
                 HStack(spacing: 10) {
                     VStack(alignment: .leading, spacing: 2) {
@@ -160,11 +161,12 @@ struct AnalysisContent: View {
             } else {
                 AnalysisCostMap(benchmark: store.analysis, scrollToTop: scrollToTop)
             }
-        }.padding(.horizontal, 20).padding(.top, 8)
+        }.padding(.horizontal, 20).padding(.top, store.feedDensity.spacing(8))
     }
 }
 
 struct AnalysisChartView: View {
+    @Environment(AppStore.self) private var store
     let chart: AnalysisChart
     @Environment(\.newsPath) private var newsPath
     @State private var selection: String?
@@ -198,7 +200,7 @@ struct AnalysisChartView: View {
                         Image(systemName: "cpu").resizable().scaledToFit().foregroundStyle(.secondary)
                     }
                 }.frame(width: 18, height: 18).accessibilityHidden(true)
-                VStack(alignment: .leading, spacing: 5) {
+                VStack(alignment: .leading, spacing: store.feedDensity.spacing(5)) {
                     HStack(alignment: .firstTextBaseline, spacing: 6) {
                         modelLabel(point)
                         Spacer(minLength: 0)
@@ -207,7 +209,7 @@ struct AnalysisChartView: View {
                     }
                     bar(fraction: point.value / maximum, color: color)
                 }
-            }.padding(.vertical, 6).frame(minHeight: 44).contentShape(Rectangle())
+            }.padding(.vertical, store.feedDensity.spacing(6)).frame(minHeight: 44).contentShape(Rectangle())
         }.buttonStyle(.plain)
             .opacity(selection == nil || selection == point.id ? 1 : 0.75)
             .accessibilityLabel(point.label)
@@ -269,16 +271,24 @@ struct FeaturedContent: View {
     @Environment(AppStore.self) private var store
     let settings: OverviewSettings
 
+    private var density: FeedDensity { store.feedDensity }
+
     private struct Group: Identifiable {
         let id: OverviewSection
-        let channels: [Channel]
+        var channels: [Channel] = []
+        var subscriptions: [OverviewRSSGroup] = []
     }
 
     private var visibleGroups: [Group] {
         settings.order.compactMap { section in
-            let channels = settings.visibleChannels(in: section, catalog: store.channels).filter { channel in
-                if !channel.isRSS && channel.code == CodexRadar.code { return store.codexRadar != nil }
-                if !channel.isRSS && channel.code == "artificialAnalysis" { return store.analysis.intelligence != nil }
+            let sources = settings.visibleChannels(in: section, catalog: store.channels)
+            if section == .subscriptions {
+                let feeds = OverviewRSSGroup.groups(for: sources, feeds: store.rss, items: store.items(for:))
+                return feeds.isEmpty ? nil : Group(id: section, subscriptions: feeds)
+            }
+            let channels = sources.filter { channel in
+                if channel.code == CodexRadar.code { return store.codexRadar != nil }
+                if channel.code == "artificialAnalysis" { return store.analysis.intelligence != nil }
                 return !items(for: channel).isEmpty
             }
             return channels.isEmpty ? nil : Group(id: section, channels: channels)
@@ -296,19 +306,24 @@ struct FeaturedContent: View {
         } else {
             LazyVStack(alignment: .leading, spacing: 0) {
                 ForEach(groups) { group in
+                    let groupInset: CGFloat = settings.showSectionTitles || group.id == groups.first?.id ? 0 : density.spacing(24)
                     if settings.showSectionTitles {
                         Text(group.id.rawValue).channelText(18, weight: .semibold)
-                            .padding(.horizontal, 20).padding(.top, group.id == groups.first?.id ? 12 : 24)
-                            .padding(.bottom, 6)
+                            .padding(.horizontal, 20).padding(.top, density.spacing(group.id == groups.first?.id ? 12 : 24))
+                            .padding(.bottom, density.spacing(6))
                             .accessibilityAddTraits(.isHeader)
+                    }
+                    ForEach(group.subscriptions) { feed in
+                        subscription(feed)
+                            .padding(.horizontal, 16).padding(.vertical, density.spacing(5))
+                            .padding(.top, feed.id == group.subscriptions.first?.id ? groupInset : 0)
                     }
                     ForEach(group.channels) { channel in
                         let first = channel.id == group.channels.first?.id
-                        let groupInset: CGFloat = settings.showSectionTitles || group.id == groups.first?.id ? 0 : 24
                         VStack(alignment: .leading, spacing: 0) {
-                            if !isArticle(channel) { sourceButton(channel) }
+                            if !isArticle(channel) { sourceButton(channel).padding(.horizontal, 20) }
                             featuredItems(channel)
-                        }.padding(.top, first ? groupInset : isArticle(channel) ? 0 : 16)
+                        }.padding(.top, first ? groupInset : isArticle(channel) ? 0 : density.spacing(16))
                     }
                 }
             }
@@ -323,17 +338,41 @@ struct FeaturedContent: View {
                 Spacer(minLength: 0)
                 Image(systemName: "arrow.up.right").font(.caption).foregroundStyle(.secondary)
             }.frame(minHeight: 44).contentShape(Rectangle())
-        }.buttonStyle(.plain).padding(.horizontal, 20)
+        }.buttonStyle(.plain)
             .accessibilityIdentifier("featured-open-\(channel.id)").accessibilityLabel("查看\(channel.title)频道")
             .accessibilityAddTraits(.isHeader)
     }
 
+    @ViewBuilder private func subscription(_ feed: OverviewRSSGroup) -> some View {
+        if feed.showsCovers {
+            VStack(spacing: density.spacing(10)) {
+                ForEach(feed.stories) { story in
+                    if let cover = story.thumbnail {
+                        NewsRow(item: story.item, channel: "rss", density: density, rssStyle: .article(cover),
+                                source: feed.channel, isOverview: true)
+                            .padding(.horizontal, 12).padding(.bottom, density.spacing(12))
+                            .rssCardSurface()
+                    }
+                }
+            }
+        } else {
+            VStack(alignment: .leading, spacing: 0) {
+                sourceButton(feed.channel)
+                ForEach(Array(feed.stories.enumerated()), id: \.element.id) { offset, story in
+                    NewsRow(item: story.item, channel: "rss", density: density, rssStyle: .headline(offset + 1), isOverview: true)
+                        .accessibilityIdentifier("featured-rss-\(feed.id)-\(story.item.index)")
+                }
+            }
+            .padding(.horizontal, 12).padding(.vertical, density.spacing(4))
+            .rssCardSurface()
+        }
+    }
+
     private func isArticle(_ channel: Channel) -> Bool {
-        channel.isRSS || ["sspai", "36kr", "nnGroup"].contains(channel.code)
+        ["sspai", "36kr", "nnGroup"].contains(channel.code)
     }
     private func items(for channel: Channel) -> [NewsItem] {
         let items = store.items(for: channel)
-        guard !channel.isRSS else { return items }
         switch channel.code {
         case "arena": return items.filter { $0.properties["section"].text == "rank" }
         case "xiaoyuzhou": return items.filter { $0.raw["trendType"].text == "最热榜" }
@@ -342,28 +381,28 @@ struct FeaturedContent: View {
     }
     @ViewBuilder private func featuredItems(_ channel: Channel) -> some View {
         let items = items(for: channel)
-        if !channel.isRSS, channel.code == CodexRadar.code, let radar = store.codexRadar {
+        if channel.code == CodexRadar.code, let radar = store.codexRadar {
             CodexRadarSummary(radar: radar)
-        } else if !channel.isRSS, channel.code == "artificialAnalysis", let chart = store.analysis.intelligence {
+        } else if channel.code == "artificialAnalysis", let chart = store.analysis.intelligence {
             AnalysisChartView(chart: chart).padding(.horizontal, 20)
-        } else if !channel.isRSS, channel.code == "stock", !items.isEmpty {
+        } else if channel.code == "stock", !items.isEmpty {
             StockMap(items: Array(items.prefix(12)), height: 240).padding(.horizontal, 20)
                 .accessibilityIdentifier("featured-stock-map")
-        } else if !channel.isRSS, channel.code == "tiobe", !items.isEmpty {
-            TiobeRow(item: nil).padding(.horizontal, 20).padding(.vertical, 12)
+        } else if channel.code == "tiobe", !items.isEmpty {
+            TiobeRow(item: nil).padding(.horizontal, 20).padding(.vertical, density.spacing(12))
                 .accessibilityElement(children: .contain).accessibilityAddTraits(.isHeader)
                 .accessibilityIdentifier("featured-tiobe-header")
             Divider().padding(.horizontal, 20)
             ForEach(Array(items.prefix(5))) { item in
-                NewsRow(item: item, channel: channel.code, density: .standard, isOverview: true)
+                NewsRow(item: item, channel: channel.code, density: density, isOverview: true)
                     .accessibilityIdentifier("featured-tiobe-\(item.index)")
             }
         } else {
             ForEach(Array(items.prefix(channel.code == "sina" ? 5 : 4))) { item in
-                if !channel.isRSS && channel.code == "github" {
-                    GithubRow(item: item, period: .daily).padding(.horizontal, 20).padding(.vertical, 10)
+                if channel.code == "github" {
+                    GithubRow(item: item, period: .daily).padding(.horizontal, 20).padding(.vertical, density.spacing(10))
                 } else {
-                    NewsRow(item: item, channel: channel.isRSS ? "rss" : channel.code, density: .standard,
+                    NewsRow(item: item, channel: channel.code, density: density,
                             source: isArticle(channel) ? channel : nil, isOverview: true)
                 }
             }

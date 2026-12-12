@@ -6,6 +6,11 @@ enum FeedDensity: String, CaseIterable, Identifiable {
     var title: String {
         switch self { case .compact: return "紧凑"; case .standard: return "标准"; case .spacious: return "舒展" }
     }
+
+    // Scale the space between items separately from type and minimum touch targets.
+    func spacing(_ standard: CGFloat) -> CGFloat {
+        self == .compact ? (standard * 0.6).rounded() : standard
+    }
 }
 
 @MainActor @Observable final class AppStore {
@@ -40,7 +45,8 @@ enum FeedDensity: String, CaseIterable, Identifiable {
     var readingSize = UserDefaults.standard.string(forKey: "native.readingSize") ?? "system" {
         didSet { UserDefaults.standard.set(readingSize, forKey: "native.readingSize") }
     }
-    let feedDensity: FeedDensity = .standard
+    var readingScale: CGFloat { readingSize == "small" ? 0.8 : readingSize == "large" ? 1.2 : 1 }
+    var feedDensity: FeedDensity { readingSize == "small" ? .compact : .standard }
     let overview: OverviewPreferences
     var syncEnabled = UserDefaults.standard.bool(forKey: "native.syncEnabled") {
         didSet {

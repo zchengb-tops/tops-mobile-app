@@ -7,12 +7,13 @@ struct SettingsView: View {
     @Environment(AppStore.self) private var store
     @Environment(\.dynamicTypeSize) private var typeSize
     @ScaledMetric(relativeTo: .body) private var avatarSize: CGFloat = 44
-    @ScaledMetric(relativeTo: .body) private var actionSymbolSize: CGFloat = 38
     @State private var login = false
     @State private var confirmLogin = false
     @State private var syncPresented = false
     @State private var editProfile = false
+
     var body: some View {
+        @Bindable var store = store
         ScrollView {
             VStack(alignment: .leading, spacing: 28) {
                 HStack {
@@ -21,45 +22,39 @@ struct SettingsView: View {
                     Image("InfoHubLogo").resizable().scaledToFit().frame(width: 32, height: 32).accessibilityHidden(true)
                 }
                 account
-                Group {
-                    if typeSize >= .xxLarge {
-                        VStack(spacing: 10) { readingControls(compact: false) }
-                    } else {
-                        ViewThatFits(in: .horizontal) {
-                            HStack(alignment: .top, spacing: 10) { readingControls(compact: true) }
-                            VStack(spacing: 10) { readingControls(compact: false) }
-                        }
-                    }
-                }
-                Group {
-                    VStack(spacing: 4) {
-                        Button {
-                            if store.loggedIn { syncPresented = true } else { confirmLogin = true }
-                        } label: {
-                            secondaryAction("订阅同步", illustration: "settings-sync",
-                                            value: store.loggedIn ? (store.syncEnabled ? "自动同步" : "手动同步") : "未登录")
-                        }.accessibilityIdentifier("settings-sync")
-                        Link(destination: URL(string: "https://jsj.top/f/T4STLU")!) {
-                            secondaryAction("意见反馈", illustration: "settings-feedback", accessory: "arrow.up.right")
-                        }.accessibilityIdentifier("settings-feedback")
-                        Link(destination: URL(string: "https://infohub.net.cn/")!) {
-                            secondaryAction("访问官网", illustration: "settings-website", accessory: "arrow.up.right")
-                        }.accessibilityIdentifier("settings-website")
-                        NavigationLink { LegalView(kind: "terms") } label: {
-                            secondaryAction("服务协议", illustration: "settings-terms")
-                        }.accessibilityIdentifier("settings-terms")
-                        NavigationLink { LegalView(kind: "privacy") } label: {
-                            secondaryAction("隐私政策", illustration: "settings-privacy")
-                        }.accessibilityIdentifier("settings-privacy")
-                        Button {
-                            if let update = store.availableUpdate { store.update = update }
-                            else { Task { await store.checkUpdate() } }
-                        } label: {
-                            secondaryAction("版本", illustration: "settings-version",
-                                        value: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "—",
-                                        accessory: nil, badge: store.availableUpdate == nil ? nil : "新版本")
-                        }.accessibilityIdentifier("settings-version").accessibilityHint("检查或查看版本更新")
-                    }
+                VStack(spacing: store.feedDensity.spacing(4)) {
+                    preferenceMenu("外观", icon: .appearance, selection: $store.appearance, options: [
+                        ("system", "跟随系统"), ("light", "浅色"), ("dark", "深色")
+                    ]).accessibilityIdentifier("appearance-picker")
+                    preferenceMenu("阅读字号", icon: .reading, selection: $store.readingSize, options: [
+                        ("small", "小"), ("system", "标准"), ("large", "大")
+                    ]).accessibilityIdentifier("reading-size-picker")
+                    Button {
+                        if store.loggedIn { syncPresented = true } else { confirmLogin = true }
+                    } label: {
+                        settingsRow("订阅同步", icon: .sync,
+                                    value: store.loggedIn ? (store.syncEnabled ? "自动同步" : "手动同步") : "未登录")
+                    }.accessibilityIdentifier("settings-sync")
+                    Link(destination: URL(string: "https://jsj.top/f/T4STLU")!) {
+                        settingsRow("意见反馈", icon: .feedback, accessory: "arrow.up.right")
+                    }.accessibilityIdentifier("settings-feedback")
+                    Link(destination: URL(string: "https://infohub.net.cn/")!) {
+                        settingsRow("访问官网", icon: .website, accessory: "arrow.up.right")
+                    }.accessibilityIdentifier("settings-website")
+                    NavigationLink { LegalView(kind: "terms") } label: {
+                        settingsRow("服务协议", icon: .terms)
+                    }.accessibilityIdentifier("settings-terms")
+                    NavigationLink { LegalView(kind: "privacy") } label: {
+                        settingsRow("隐私政策", icon: .privacy)
+                    }.accessibilityIdentifier("settings-privacy")
+                    Button {
+                        if let update = store.availableUpdate { store.update = update }
+                        else { Task { await store.checkUpdate() } }
+                    } label: {
+                        settingsRow("版本", icon: .version,
+                                    value: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "—",
+                                    accessory: nil, badge: store.availableUpdate == nil ? nil : "新版本")
+                    }.accessibilityIdentifier("settings-version").accessibilityHint("检查或查看版本更新")
                 }
             }.buttonStyle(.plain).frame(maxWidth: 600).padding(.horizontal, 24)
                 .frame(maxWidth: .infinity).padding(.top, 28).padding(.bottom, 24)
@@ -91,14 +86,14 @@ struct SettingsView: View {
             } label: {
                 HStack(spacing: 12) {
                     accountLabel
-                    chevron
+                    rowIndicator("chevron.right")
                 }.contentShape(Rectangle())
             }.accessibilityIdentifier("account-details-entry").accessibilityHint("编辑个人资料")
         } else {
             Button { login = true } label: {
                 HStack(spacing: 12) {
                     accountLabel
-                    chevron
+                    rowIndicator("chevron.right")
                 }.contentShape(Rectangle())
             }.accessibilityLabel("使用邮箱登录").accessibilityHint("在不同设备间同步订阅")
         }
@@ -126,14 +121,32 @@ struct SettingsView: View {
             .frame(width: min(avatarSize, 80), height: min(avatarSize, 80))
             .background(Color.infoHubSelection, in: Circle())
     }
-    private var chevron: some View {
-        Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.secondary).accessibilityHidden(true)
+    private func rowIndicator(_ symbol: String) -> some View {
+        Image(systemName: symbol).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+            .frame(width: 12).accessibilityHidden(true)
     }
-    private func secondaryAction(_ title: String, illustration: String, value: String? = nil,
-                                 accessory: String? = "chevron.right", badge: String? = nil) -> some View {
-        HStack(spacing: 12) {
-            Image(illustration).renderingMode(.template).resizable().scaledToFit().foregroundStyle(.secondary)
-                .frame(width: actionSymbolSize, height: actionSymbolSize).accessibilityHidden(true)
+
+    private func preferenceMenu(_ title: String, icon: SettingsIcon, selection: Binding<String>,
+                                options: [(value: String, label: String)]) -> some View {
+        let current = options.first { $0.value == selection.wrappedValue }?.label ?? "—"
+        return Menu {
+            Picker(title, selection: selection) {
+                ForEach(options, id: \.value) { option in
+                    Text(option.label).tag(option.value)
+                }
+            }
+        } label: {
+            settingsRow(title, icon: icon, value: current, accessory: "chevron.down")
+        }
+        .menuIndicator(.hidden)
+        .accessibilityLabel(title)
+        .accessibilityValue(current)
+    }
+
+    private func settingsRow(_ title: String, icon: SettingsIcon, value: String? = nil,
+                             accessory: String? = "chevron.right", badge: String? = nil) -> some View {
+        HStack(spacing: 14) {
+            icon.frame(width: min(avatarSize, 80))
             VStack(alignment: .leading, spacing: 4) {
                 Text(title).font(.subheadline.weight(.medium)).fixedSize(horizontal: false, vertical: true)
                 if typeSize.isAccessibilitySize, let value { Text(value).font(.footnote).foregroundStyle(.secondary) }
@@ -142,28 +155,30 @@ struct SettingsView: View {
             Spacer(minLength: 8)
             if !typeSize.isAccessibilitySize, let value { Text(value).font(.footnote).foregroundStyle(.secondary) }
             if !typeSize.isAccessibilitySize, let badge { actionBadge(badge) }
-            if let accessory {
-                Image(systemName: accessory).font(.caption.weight(.semibold)).foregroundStyle(.secondary).accessibilityHidden(true)
-            }
-        }.padding(.vertical, 6).frame(minHeight: 56).contentShape(Rectangle())
+            if let accessory { rowIndicator(accessory) }
+        }.padding(.vertical, store.feedDensity.spacing(6))
+            .frame(minHeight: store.feedDensity == .compact ? 48 : 56).contentShape(Rectangle())
     }
     private func actionBadge(_ title: String) -> some View {
         Text(title).font(.caption2.weight(.semibold)).foregroundStyle(.primary)
             .padding(.horizontal, 8).padding(.vertical, 4)
             .background(Color(uiColor: .tertiarySystemFill), in: Capsule())
     }
-    @ViewBuilder private func readingControls(compact: Bool) -> some View {
-        @Bindable var store = store
-        ReadingPreference("外观", illustration: "settings-appearance",
-                          value: store.appearance == "system" ? "跟随系统" : store.appearance == "dark" ? "深色" : "浅色",
-                          selection: $store.appearance, compact: compact) {
-            Text("跟随系统").tag("system"); Text("浅色").tag("light"); Text("深色").tag("dark")
-        }.accessibilityIdentifier("appearance-picker")
-        ReadingPreference("阅读字号", illustration: "settings-reading",
-                          value: store.readingSize == "system" ? "标准" : store.readingSize == "large" ? "大" : "小",
-                          selection: $store.readingSize, compact: compact) {
-            Text("标准").tag("system"); Text("小").tag("small"); Text("大").tag("large")
-        }.accessibilityIdentifier("reading-size-picker")
+}
+
+private enum SettingsIcon: String, View {
+    case appearance, reading, sync, feedback, website, terms, privacy, version
+
+    private static let ink = Color(uiColor: UIColor { traits in
+        traits.userInterfaceStyle == .dark
+            ? UIColor(red: 212 / 255, green: 213 / 255, blue: 216 / 255, alpha: 1)
+            : UIColor(red: 69 / 255, green: 70 / 255, blue: 74 / 255, alpha: 1)
+    })
+
+    var body: some View {
+        Image("settings-\(rawValue)")
+            .foregroundStyle(Self.ink)
+            .accessibilityHidden(true)
     }
 }
 
@@ -317,58 +332,6 @@ func profileAvatarPNG(from input: Data) throws -> Data {
         throw APIError.message("头像处理失败，请选择其他照片")
     }
     return output as Data
-}
-
-private struct ReadingPreference<Selection: Hashable, Options: View>: View {
-    let title: String
-    let illustration: String
-    let value: String
-    @Binding var selection: Selection
-    let compact: Bool
-    @ScaledMetric(relativeTo: .title3) private var symbolSize: CGFloat = 38
-    @ViewBuilder let options: Options
-    init(_ title: String, illustration: String, value: String, selection: Binding<Selection>, compact: Bool,
-         @ViewBuilder options: () -> Options) {
-        self.title = title; self.illustration = illustration; self.value = value
-        _selection = selection; self.compact = compact; self.options = options()
-    }
-    var body: some View {
-        Menu {
-            Picker(title, selection: $selection) { options }
-        } label: {
-            Group {
-                if compact {
-                    VStack(alignment: .leading, spacing: 16) {
-                        preferenceIcon
-                        preferenceLabel
-                    }
-                } else {
-                    HStack(spacing: 14) {
-                        preferenceIcon
-                        preferenceLabel
-                    }
-                }
-            }.padding(16).frame(minWidth: compact ? 108 : 0, maxWidth: .infinity, alignment: .leading)
-                .background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 20))
-                .contentShape(RoundedRectangle(cornerRadius: 20))
-        }.accessibilityLabel(title).accessibilityValue(value)
-    }
-    private var preferenceIcon: some View {
-        Image(illustration).renderingMode(.template).resizable().scaledToFit().foregroundStyle(.secondary)
-            .frame(width: symbolSize, height: symbolSize)
-            // The illustrations include transparent margins; align their visible edges with the labels.
-            .offset(x: -symbolSize * 0.23).accessibilityHidden(true)
-    }
-    private var preferenceLabel: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text(title).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-            HStack(spacing: 4) {
-                Text(value).font(.subheadline.weight(.semibold)).fixedSize(horizontal: false, vertical: true)
-                Spacer(minLength: 0)
-                Image(systemName: "chevron.down").font(.caption2.weight(.semibold)).foregroundStyle(.secondary).accessibilityHidden(true)
-            }
-        }
-    }
 }
 
 private struct SubscriptionSyncView: View {

@@ -397,6 +397,44 @@ struct NewsItem: Identifiable, Hashable {
     func hash(into hasher: inout Hasher) { hasher.combine(id) }
 }
 
+struct OverviewRSSGroup: Identifiable {
+    struct Story: Identifiable {
+        let item: NewsItem
+        let thumbnail: URL?
+        var id: String { item.id }
+    }
+
+    let channel: Channel
+    let stories: [Story]
+    let showsCovers: Bool
+    var id: String { channel.id }
+
+    static func groups(for channels: [Channel], feeds: JSON, items: (Channel) -> [NewsItem]) -> [Self] {
+        var displayedLinks = Set<URL>()
+        var displayedCovers = Set<URL>()
+        return channels.compactMap { channel in
+            let origin = feeds[channel.rssURL]["originLink"].text.nilIfEmpty ?? channel.rssURL
+            var links = Set<URL>()
+            var candidates: [Story] = []
+            for item in items(channel) {
+                guard let link = item.url, !item.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                      !displayedLinks.contains(link), links.insert(link).inserted else { continue }
+                candidates.append(Story(item: item, thumbnail: item.rssThumbnail(feedURL: origin)))
+                if candidates.count == 5 { break }
+            }
+            guard !candidates.isEmpty else { return nil }
+
+            // The extension chooses one layout for a whole feed, including mixed or repeated covers.
+            let covers = Set(candidates.compactMap(\.thumbnail))
+            let showsCovers = covers.count == candidates.count && covers.isDisjoint(with: displayedCovers)
+            let stories = Array(candidates.prefix(showsCovers ? 3 : 5))
+            displayedLinks.formUnion(stories.compactMap { $0.item.url })
+            if showsCovers { displayedCovers.formUnion(stories.compactMap(\.thumbnail)) }
+            return Self(channel: channel, stories: stories, showsCovers: showsCovers)
+        }
+    }
+}
+
 // Providers send ISO dates, local date strings, or Unix milliseconds. Invalid dates stay absent.
 func newsDate(_ source: String, now: Date = .now, calendar: Calendar = .current) -> Date? {
     let value = source.trimmingCharacters(in: .whitespacesAndNewlines)

@@ -9,6 +9,7 @@ private extension Color {
 }
 
 struct AnalysisCostMap: View {
+    @Environment(AppStore.self) private var store
     let benchmark: AnalysisBenchmark
     let scrollToTop: () -> Void
 
@@ -20,7 +21,7 @@ struct AnalysisCostMap: View {
     var body: some View {
         let rows = benchmark.models.filter { $0.fits(budget: budget) }
         let selected = rows.first { $0.id == selectedID } ?? rows.first
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: store.feedDensity.spacing(12)) {
             if benchmark.plot != nil || !benchmark.budgets.isEmpty {
                 HStack {
                     if benchmark.plot != nil {
@@ -259,10 +260,11 @@ extension AnalysisPlot {
 }
 
 private struct AnalysisSummary: View {
+    @Environment(AppStore.self) private var store
     let model: AnalysisModel
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 13) {
+        VStack(alignment: .leading, spacing: store.feedDensity.spacing(13)) {
             HStack(spacing: 8) {
                 AnalysisLogo(model: model).frame(width: 19, height: 19)
                 HStack(alignment: .firstTextBaseline, spacing: 5) {
@@ -289,13 +291,14 @@ private struct AnalysisSummary: View {
                 }
             }.fixedSize(horizontal: false, vertical: true)
         }
-        .padding(.horizontal, 16).padding(.vertical, 14)
+        .padding(.horizontal, 16).padding(.vertical, store.feedDensity.spacing(14))
         .background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 17))
         .contentShape(Rectangle())
     }
 }
 
 private struct AnalysisTable: View {
+    @Environment(AppStore.self) private var store
     let rows: [AnalysisModel]
     let selectedID: String?
     let select: (AnalysisModel) -> Void
@@ -335,7 +338,7 @@ private struct AnalysisTable: View {
                                 .frame(width: columnWidth(metric), alignment: .trailing)
                         }
                     }
-                    .padding(.vertical, 4).frame(minHeight: 44).contentShape(Rectangle())
+                    .padding(.vertical, store.feedDensity.spacing(4)).frame(minHeight: 44).contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(model.id)

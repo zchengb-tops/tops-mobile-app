@@ -163,6 +163,114 @@ final class NavigationTests: XCTestCase {
         XCTAssertEqual(first.frame.minY, initialTop, accuracy: 4, "Switching after returning to the top must not restore a stale item")
     }
 
+    func testOverviewRSSHeadlinesAndImageCards() {
+        let app = XCUIApplication()
+        let run = UUID().uuidString
+        let textFeed = "fixture-\(run)-feed-a"
+        let imageFeed = "fixture-\(run)-feed-b"
+        app.launchEnvironment["INFOHUB_UI_TEST_RSS"] = "feed"
+        app.launchEnvironment["INFOHUB_UI_TEST_RSS_RUN"] = run
+        app.launchEnvironment["INFOHUB_TEST_FAKE_CREDENTIALS"] = "1"
+        for appearance in ["light", "dark"] {
+            app.launchArguments = ["-native.selectedChannel", "featured", "-native.appearance", appearance,
+                                   "-native.overview.owner", run, "-native.syncEnabled", "NO"]
+            app.launch()
+            let header = app.buttons["featured-open-\(textFeed)"]
+            let headline = app.buttons["featured-rss-\(textFeed)-0"]
+            let cover = app.buttons["featured-cover-\(imageFeed)-0"]
+            let source = app.buttons["featured-source-\(imageFeed)-0"]
+            waitUntilHittable(header)
+            waitUntilHittable(headline)
+            waitUntilHittable(cover)
+            waitUntilHittable(source)
+            XCTAssertFalse(app.buttons["featured-open-\(imageFeed)"].exists)
+            XCTAssertFalse(app.buttons["featured-source-\(textFeed)-0"].exists)
+            XCTAssertGreaterThanOrEqual(header.frame.height, 44)
+            XCTAssertGreaterThanOrEqual(source.frame.height, 44)
+            XCTAssertEqual(headline.frame.height, 44, accuracy: 1)
+            XCTAssertEqual(cover.frame.width, 140, accuracy: 1)
+            XCTAssertEqual(cover.frame.height, 140 / 1.5, accuracy: 1)
+            XCTAssertLessThan(cover.frame.maxX, source.frame.minX)
+            capture(app, "Overview-RSS-\(appearance)")
+
+            if appearance == "light" {
+                app.buttons["overview-edit"].tap()
+                app.buttons["overview-toggle-preview"].tap()
+                let preview = app.scrollViews["overview-preview"]
+                XCTAssertTrue(preview.buttons["featured-rss-\(textFeed)-0"].waitForExistence(timeout: 5))
+                XCTAssertTrue(preview.buttons["featured-cover-\(imageFeed)-0"].exists)
+                capture(app, "Overview-RSS-preview")
+                app.buttons["overview-cancel"].tap()
+            }
+            let article = appearance == "light" ? headline : cover
+            waitUntilHittable(article)
+            article.tap()
+            XCTAssertTrue(app.buttons["reader-share"].waitForExistence(timeout: 5))
+            app.navigationBars.buttons.firstMatch.tap()
+            let shortcut = appearance == "light" ? header : source
+            waitUntilHittable(shortcut)
+            shortcut.tap()
+            let channel = appearance == "light" ? textFeed : imageFeed
+            waitUntilHittable(app.buttons["rss-view-toggle-\(channel)"])
+            XCTAssertTrue(app.buttons["tab-\(channel)"].isSelected)
+            app.terminate()
+        }
+    }
+
+    func testSmallReadingSizeUpdatesRSSAndPersistsAcrossLaunches() {
+        let app = XCUIApplication()
+        let run = UUID().uuidString
+        let channel = "fixture-\(run)-feed-a"
+        app.launchEnvironment["INFOHUB_UI_TEST_RSS"] = "feed"
+        app.launchEnvironment["INFOHUB_UI_TEST_RSS_RUN"] = run
+        app.launchEnvironment["INFOHUB_TEST_FAKE_CREDENTIALS"] = "1"
+        app.launchArguments = ["-native.selectedChannel", channel, "-native.syncEnabled", "NO"]
+        app.launch()
+        let toggle = app.buttons["rss-view-toggle-\(channel)"]
+        waitUntilHittable(toggle)
+        app.buttons["nav-2"].tap()
+        let sizes = app.buttons["reading-size-picker"]
+        let themes = app.buttons["appearance-picker"]
+        waitUntilHittable(sizes)
+        let initialSize = sizes.value as? String
+        let initialTheme = themes.value as? String
+        defer {
+            app.buttons["nav-2"].tap()
+            if let initialSize { selectPreference(app, sizes, initialSize) }
+            if let initialTheme { selectPreference(app, themes, initialTheme) }
+            app.terminate()
+        }
+        selectPreference(app, sizes, "标准")
+        selectPreference(app, themes, "浅色")
+        app.buttons["nav-0"].tap()
+        toggle.tap()
+        let first = app.buttons["rss-card-\(channel)-0"]
+        let second = app.buttons["rss-card-\(channel)-1"]
+        waitUntilHittable(second)
+        let standardStep = second.frame.minY - first.frame.minY
+        app.buttons["nav-2"].tap()
+        selectPreference(app, sizes, "小")
+        selectPreference(app, themes, "深色")
+        app.buttons["nav-0"].tap()
+        waitUntilHittable(second)
+        let smallStep = second.frame.minY - first.frame.minY
+        XCTAssertLessThan(smallStep, standardStep)
+        XCTAssertTrue(app.staticTexts["这是一段用于卡片视图的测试摘要。"].exists)
+        capture(app, "RSS-small-card")
+        app.terminate()
+        app.launch()
+        waitUntilHittable(second)
+        XCTAssertEqual(second.frame.minY - first.frame.minY, smallStep, accuracy: 1)
+        toggle.tap()
+        let headline = app.buttons["news-\(channel)-0"]
+        waitUntilHittable(headline)
+        XCTAssertEqual(headline.frame.height, 44, accuracy: 1)
+        app.buttons["nav-2"].tap()
+        XCTAssertEqual(sizes.value as? String, "小")
+        XCTAssertEqual(themes.value as? String, "深色")
+        app.buttons["nav-0"].tap()
+    }
+
     func testRSSListAndCardViewsPersistPerFeed() {
         let app = XCUIApplication()
         let run = UUID().uuidString
@@ -338,16 +446,15 @@ final class NavigationTests: XCTestCase {
             capture(app, "Fixed-typography-player-\(category)")
             app.buttons["收起"].tap()
             app.buttons["nav-2"].tap()
-            let readingSize = app.buttons["reading-size-picker"]
-            waitUntilHittable(readingSize)
-            XCTAssertEqual(readingSize.value as? String, "标准")
-            XCTAssertEqual(readingSize.frame.minY, app.buttons["appearance-picker"].frame.minY, accuracy: 1)
+            assertReadingControls(app, appearance: "dark")
             capture(app, "Fixed-typography-settings-\(category)")
             app.terminate()
         }
     }
     func testManualReadingSizeStillWorksWithLargestSystemText() {
         let app = XCUIApplication()
+        app.launchEnvironment["INFOHUB_UI_TEST_RSS"] = "success"
+        app.launchEnvironment["INFOHUB_UI_TEST_PLAYER"] = "1"
         app.launchArguments = ["-native.appearance", "light", "-native.selectedChannel", "xiaoyuzhou",
                                "-native.readingSize", "system", "-native.syncEnabled", "NO",
                                "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"]
@@ -356,18 +463,30 @@ final class NavigationTests: XCTestCase {
         waitUntilHittable(tab)
         let standardWidth = tab.frame.width
         let navigationHeight = app.buttons["nav-0"].frame.height
-        for (label, grows) in [("小", false), ("大", true), ("标准", false)] {
+        let first = app.buttons["news-xiaoyuzhou-0"].firstMatch
+        let second = app.buttons["news-xiaoyuzhou-1"].firstMatch
+        waitUntilHittable(second)
+        let standardStep = second.frame.minY - first.frame.minY
+        for (size, label) in [("small", "小"), ("large", "大"), ("system", "标准")] {
             app.buttons["nav-2"].tap()
-            app.buttons["reading-size-picker"].tap()
-            app.buttons[label].tap()
-            XCTAssertEqual(app.buttons["reading-size-picker"].value as? String, label)
+            selectPreference(app, app.buttons["reading-size-picker"], label)
             app.buttons["nav-0"].tap()
             waitUntilHittable(tab)
-            if label == "标准" { XCTAssertEqual(tab.frame.width, standardWidth, accuracy: 1) }
-            else if grows { XCTAssertGreaterThan(tab.frame.width, standardWidth) }
-            else { XCTAssertLessThan(tab.frame.width, standardWidth) }
+            waitUntilHittable(second)
+            let step = second.frame.minY - first.frame.minY
+            if size == "system" {
+                XCTAssertEqual(tab.frame.width, standardWidth, accuracy: 1)
+                XCTAssertEqual(step, standardStep, accuracy: 1)
+            } else if size == "large" {
+                XCTAssertGreaterThan(tab.frame.width, standardWidth)
+                XCTAssertGreaterThanOrEqual(step, standardStep - 1)
+            } else {
+                XCTAssertLessThan(tab.frame.width, standardWidth)
+                XCTAssertLessThan(step, standardStep)
+                XCTAssertGreaterThanOrEqual(step, 44)
+            }
             XCTAssertEqual(app.buttons["nav-0"].frame.height, navigationHeight, accuracy: 1)
-            capture(app, "Fixed-system-manual-reading-\(label)")
+            capture(app, "Fixed-system-manual-reading-\(size)")
         }
     }
     func testStockFitsAvailableViewportAfterRotation() {
@@ -866,14 +985,47 @@ final class NavigationTests: XCTestCase {
             app.terminate()
         }
     }
+    private func selectPreference(_ app: XCUIApplication, _ row: XCUIElement, _ label: String,
+                                  captureAs name: String? = nil) {
+        row.tap()
+        let option = app.buttons[label]
+        waitUntilHittable(option)
+        if let name { capture(app, name) }
+        option.tap()
+        XCTAssertTrue(option.waitForNonExistence(timeout: 5))
+        XCTAssertEqual(row.value as? String, label)
+    }
+
+    private func assertReadingControls(_ app: XCUIApplication, appearance: String) {
+        let theme = app.buttons["appearance-picker"]
+        let size = app.buttons["reading-size-picker"]
+        let sync = app.buttons["settings-sync"]
+        waitUntilHittable(theme)
+        XCTAssertEqual(theme.value as? String, appearance == "light" ? "浅色" : "深色")
+        XCTAssertEqual(size.value as? String, "标准")
+        let bounds = app.frame.insetBy(dx: 16, dy: 0)
+        for row in [theme, size] {
+            XCTAssertTrue(row.isHittable)
+            XCTAssertTrue(bounds.contains(row.frame))
+            XCTAssertGreaterThanOrEqual(row.frame.height, 44)
+            XCTAssertEqual(row.frame.height, sync.frame.height, accuracy: 1)
+            XCTAssertEqual(row.frame.minX, sync.frame.minX, accuracy: 1)
+            XCTAssertEqual(row.frame.maxX, sync.frame.maxX, accuracy: 1)
+        }
+        XCTAssertLessThan(theme.frame.maxY, size.frame.minY)
+        XCTAssertLessThan(size.frame.maxY, sync.frame.minY)
+    }
+
     func testConciseSettingsAndSecondaryPages() {
         let app = XCUIApplication()
+        app.launchEnvironment["INFOHUB_UI_TEST_RSS"] = "success"
+        app.launchEnvironment["INFOHUB_TEST_FAKE_CREDENTIALS"] = "1"
         for appearance in ["light", "dark"] {
             app.launchArguments = ["-native.appearance", appearance, "-native.selectedChannel", "sina", "-native.readingSize", "system", "-native.feedDensity", "standard"]
             app.launch()
             waitUntilHittable(app.buttons["nav-2"])
             app.buttons["nav-2"].tap()
-            for identifier in ["使用邮箱登录", "appearance-picker", "reading-size-picker", "settings-sync"] {
+            for identifier in ["使用邮箱登录", "settings-sync"] {
                 XCTAssertTrue(app.buttons[identifier].isHittable, "Keep common settings visible without scrolling: \(identifier)")
             }
             XCTAssertFalse(app.staticTexts["为好奇心，留一个位置。"].exists)
@@ -881,25 +1033,24 @@ final class NavigationTests: XCTestCase {
             XCTAssertFalse(app.buttons["sync-upload"].exists, "Sync operations belong on the secondary page")
             XCTAssertFalse(app.buttons["settings-about"].exists, "About items are directly on My, not behind another page")
             XCTAssertFalse(app.buttons["density-picker"].exists)
-            let preferences = ["appearance-picker", "reading-size-picker"].map { app.buttons[$0] }
-            for preference in preferences {
-                XCTAssertGreaterThanOrEqual(preference.frame.height, 44)
-                XCTAssertEqual(preference.frame.minY, preferences[0].frame.minY, accuracy: 2, "Normal text uses two aligned preference controls")
-                XCTAssertEqual(preference.frame.height, preferences[0].frame.height, accuracy: 1, "Symbol proportions must not change control heights")
-            }
-            XCTAssertLessThan(preferences[0].frame.maxX, preferences[1].frame.minX)
-            assertAboveFooter(app.buttons["settings-sync"], in: app, name: "My-concise-\(appearance)")
-            app.buttons["appearance-picker"].tap()
-            app.buttons[appearance == "light" ? "深色" : "浅色"].tap()
-            XCTAssertEqual(app.buttons["appearance-picker"].value as? String, appearance == "light" ? "深色" : "浅色")
-            app.buttons["appearance-picker"].tap()
-            app.buttons[appearance == "light" ? "浅色" : "深色"].tap()
-            app.buttons["reading-size-picker"].tap()
-            app.buttons["小"].tap()
-            XCTAssertEqual(app.buttons["reading-size-picker"].value as? String, "小")
-            app.buttons["reading-size-picker"].tap()
-            app.buttons["标准"].tap()
-            app.buttons["settings-sync"].tap()
+            assertReadingControls(app, appearance: appearance)
+            let sync = app.buttons["settings-sync"]
+            let regularHeight = sync.frame.height
+            assertAboveFooter(sync, in: app, name: "My-concise-\(appearance)")
+            let theme = app.buttons["appearance-picker"]
+            let size = app.buttons["reading-size-picker"]
+            selectPreference(app, theme, appearance == "light" ? "深色" : "浅色", captureAs: "My-themes-\(appearance)")
+            selectPreference(app, theme, "跟随系统")
+            selectPreference(app, theme, appearance == "light" ? "浅色" : "深色")
+            selectPreference(app, size, "小", captureAs: "My-sizes-\(appearance)")
+            waitUntilHittable(sync)
+            XCTAssertLessThan(sync.frame.height, regularHeight)
+            XCTAssertGreaterThanOrEqual(sync.frame.height, 44)
+            capture(app, "My-small-\(appearance)")
+            selectPreference(app, size, "标准")
+            waitUntilHittable(sync)
+            XCTAssertEqual(sync.frame.height, regularHeight, accuracy: 1)
+            sync.tap()
             let prompt = app.alerts["请先登录"]
             XCTAssertTrue(prompt.waitForExistence(timeout: 5))
             XCTAssertFalse(app.scrollViews["sync-scroll"].exists, "Logged-out users must not enter disabled sync settings")
@@ -946,8 +1097,8 @@ final class NavigationTests: XCTestCase {
                 app.navigationBars.buttons.firstMatch.tap()
                 XCTAssertTrue(form.exists, "One back action returns directly to My")
             }
-            for _ in 0..<6 where !app.buttons["reading-size-picker"].isHittable { form.swipeDown() }
-            XCTAssertTrue(app.buttons["reading-size-picker"].isHittable, "Back navigation returns to the concise page")
+            for _ in 0..<6 where !size.isHittable { form.swipeDown() }
+            XCTAssertTrue(size.isHittable, "Back navigation returns to the concise page")
             app.terminate()
         }
     }
@@ -1017,6 +1168,8 @@ final class NavigationTests: XCTestCase {
     }
     func testSettingsPreferencesAtAccessibilityTextSize() {
         let app = XCUIApplication()
+        app.launchEnvironment["INFOHUB_UI_TEST_RSS"] = "success"
+        app.launchEnvironment["INFOHUB_TEST_FAKE_CREDENTIALS"] = "1"
         for appearance in ["light", "dark"] {
             app.launchArguments = ["-native.appearance", appearance, "-native.selectedChannel", "sina", "-native.readingSize", "system", "-native.feedDensity", "standard",
                                    "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"]
@@ -1026,19 +1179,7 @@ final class NavigationTests: XCTestCase {
             capture(app, "My-refined-accessibility-\(appearance)-account")
             let form = app.scrollViews["settings-scroll"]
             XCTAssertFalse(app.buttons["density-picker"].exists)
-            for identifier in ["appearance-picker", "reading-size-picker"] {
-                let preference = app.buttons[identifier]
-                for _ in 0..<6 where !preference.isHittable { form.swipeUp() }
-                XCTAssertTrue(preference.isHittable)
-                XCTAssertGreaterThanOrEqual(preference.frame.height, 44)
-                XCTAssertGreaterThanOrEqual(preference.frame.minX, app.frame.minX + 16)
-                XCTAssertLessThanOrEqual(preference.frame.maxX, app.frame.maxX - 16)
-            }
-            let appearanceControl = app.buttons["appearance-picker"]
-            let sizeControl = app.buttons["reading-size-picker"]
-            XCTAssertEqual(appearanceControl.frame.minY, sizeControl.frame.minY, accuracy: 1,
-                           "System accessibility text must not change the app's standard preference layout")
-            XCTAssertEqual(sizeControl.value as? String, "标准")
+            assertReadingControls(app, appearance: appearance)
             capture(app, "My-refined-accessibility-\(appearance)-preferences")
             let version = app.descendants(matching: .any).matching(identifier: "settings-version").firstMatch
             scrollToEnd(form) { version }

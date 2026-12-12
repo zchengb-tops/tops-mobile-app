@@ -201,6 +201,43 @@ final class ContractTests: XCTestCase {
             XCTAssertEqual(item.rssTitleParts.headline, headline)
         }
     }
+    func testOverviewRSSUsesOneLayoutPerFeed() throws {
+        let channel = Channel(.object(["isRss": .bool(true), "rssUrl": .string("https://example.invalid/feed.xml")]))
+        let feeds = JSON.object([channel.rssURL: .object(["originLink": .string("https://example.invalid/news/")])])
+        func group(_ thumbnails: [String]) throws -> OverviewRSSGroup {
+            let items = thumbnails.enumerated().map { index, thumbnail in
+                NewsItem(raw: .object(["title": .string("Story \(index)"), "link": .string("https://example.invalid/\(index)"),
+                                       "thumbnail": .string(thumbnail)]), index: index)
+            }
+            return try XCTUnwrap(OverviewRSSGroup.groups(for: [channel], feeds: feeds) { _ in items }.first)
+        }
+        let cards = try group(["one.jpg", "two.jpg", "three.jpg", "four.jpg", "five.jpg", ""])
+        XCTAssertTrue(cards.showsCovers)
+        XCTAssertEqual(cards.stories.map(\.item.index), [0, 1, 2])
+        XCTAssertEqual(cards.stories.first?.thumbnail?.absoluteString, "https://example.invalid/news/one.jpg")
+        for last in ["", "./one.jpg", "javascript:alert(1)"] {
+            let list = try group(["one.jpg", "two.jpg", "three.jpg", "four.jpg", last, "six.jpg"])
+            XCTAssertFalse(list.showsCovers)
+            XCTAssertEqual(list.stories.map(\.item.index), [0, 1, 2, 3, 4])
+        }
+    }
+
+    func testOverviewRSSSkipsInvalidAndRepeatedStories() {
+        let channels = ["a", "b", "c"].map { Channel(.object(["isRss": .bool(true), "id": .string($0),
+                                                               "rssUrl": .string("https://example.invalid/\($0)")])) }
+        func story(_ link: String, _ index: Int, title: String = "News") -> NewsItem {
+            NewsItem(raw: .object(["title": .string(title), "link": .string(link), "thumbnail": .string("/cover.jpg")]), index: index)
+        }
+        let articles = [story("file:///private", 0), story("https://example.invalid/empty", 1, title: " "),
+                        story("https://example.invalid/1", 2), story("https://example.invalid/1", 3)]
+        let groups = OverviewRSSGroup.groups(for: channels, feeds: .null) { channel in
+            channel.id == "b" ? articles + [story("https://example.invalid/2", 4)] : articles
+        }
+        XCTAssertEqual(groups.map(\.id), ["a", "b"])
+        XCTAssertEqual(groups.map(\.showsCovers), [true, false])
+        XCTAssertEqual(groups.map { $0.stories.map(\.item.index) }, [[2], [4]])
+    }
+
     func testRSSSameDayRequiresAllDates() {
         func item(_ date: String, _ index: Int) -> NewsItem {
             NewsItem(raw: .object(["publishDate": .string(date)]), index: index)
@@ -233,10 +270,11 @@ final class ContractTests: XCTestCase {
             }
         }
     }
-    func testSettingsIllustrationsAreBundled() {
-        // The account row uses the original system icon, not a settings illustration.
+    func testSettingsIllustrationsAreBundled() throws {
         for name in ["appearance", "reading", "sync", "feedback", "website", "terms", "privacy", "version"] {
-            XCTAssertNotNil(UIImage(named: "settings-\(name)"), "Missing settings illustration: \(name)")
+            let icon = try XCTUnwrap(UIImage(named: "settings-\(name)"), name)
+            XCTAssertEqual(icon.size, CGSize(width: 24, height: 24), name)
+            XCTAssertEqual(icon.renderingMode, .alwaysTemplate, name)
         }
     }
     @MainActor func testWeiboTabUsesSingleLineRowsWithFullTouchTargets() throws {
@@ -244,14 +282,14 @@ final class ContractTests: XCTestCase {
         let player = PodcastPlayer()
         let originalSize = store.readingSize
         defer { store.readingSize = originalSize }
-        for readingSize in ["system", "large"] {
+        for readingSize in ["small", "system", "large"] {
             store.readingSize = readingSize
             for scheme in [ColorScheme.light, .dark] {
                 for headline in ["微博热榜", String(repeating: "这是一条需要换行的微博新闻标题", count: 3)] {
                     let item = NewsItem(raw: .object(["title": .string(headline), "url": .string("https://example.org/news"),
                         "properties": .object(["viewers": .number(1234000)])]), index: 0)
                     func render(overview: Bool) throws -> UIImage {
-                        let renderer = ImageRenderer(content: NewsRow(item: item, channel: "sina", isOverview: overview)
+                        let renderer = ImageRenderer(content: NewsRow(item: item, channel: "sina", density: store.feedDensity, isOverview: overview)
                             .environment(store).environment(player).environment(\.dynamicTypeSize, .large)
                             .environment(\.colorScheme, scheme).frame(width: 390))
                         renderer.scale = 2
@@ -259,8 +297,8 @@ final class ContractTests: XCTestCase {
                     }
                     let overview = try render(overview: true)
                     let full = try render(overview: false)
-                    XCTAssertEqual(full.size.height, 48, accuracy: 0.5,
-                                   "The Weibo tab keeps one line in a 44pt touch target with 2pt of padding on each side")
+                    XCTAssertEqual(full.size.height, readingSize == "small" ? 44 : 48, accuracy: 0.5,
+                                   "Small text removes the extra padding while keeping the 44pt target")
                     if headline == "微博热榜" {
                         XCTAssertEqual(overview.size.height, 44, accuracy: 0.5)
                     } else {
@@ -570,14 +608,42 @@ final class ContractTests: XCTestCase {
     @MainActor func testListSpacingIgnoresLegacyPreference() {
         let defaults = UserDefaults.standard
         let original = defaults.object(forKey: "native.feedDensity")
+        let originalSize = defaults.object(forKey: "native.readingSize")
         defer {
-            if let original { defaults.set(original, forKey: "native.feedDensity") }
-            else { defaults.removeObject(forKey: "native.feedDensity") }
+            defaults.set(original, forKey: "native.feedDensity")
+            defaults.set(originalSize, forKey: "native.readingSize")
         }
         for legacy in ["compact", "standard", "spacious"] {
             defaults.set(legacy, forKey: "native.feedDensity")
-            XCTAssertEqual(AppStore().feedDensity, .standard)
+            for size in ["small", "system", "large"] {
+                defaults.set(size, forKey: "native.readingSize")
+                XCTAssertEqual(AppStore().feedDensity, size == "small" ? .compact : .standard)
+            }
         }
+    }
+
+    @MainActor func testSmallReadingSizeTightensNewsRowsWithoutShrinkingTouchTargets() throws {
+        let store = AppStore()
+        let player = PodcastPlayer()
+        let original = UserDefaults.standard.object(forKey: "native.readingSize")
+        defer { UserDefaults.standard.set(original, forKey: "native.readingSize") }
+        let item = NewsItem(raw: .object(["title": .string("短标题"), "rankNum": .number(1),
+                                          "brief": .string("测试摘要"), "author": .string("作者")]), index: 0)
+        func height(_ channel: String, size: String) throws -> CGFloat {
+            store.readingSize = size
+            let renderer = ImageRenderer(content: NewsRow(item: item, channel: channel, density: store.feedDensity)
+                .environment(store).environment(player).frame(width: 390))
+            return try XCTUnwrap(renderer.uiImage).size.height
+        }
+        for channel in ["zhihu", "sspai", "36kr", "bilibili", "nnGroup", "history", "doubanMovie",
+                        "xiaoyuzhou", ApplePodcasts.code, "arena", "tiobe"] {
+            let regular = try height(channel, size: "system")
+            let small = try height(channel, size: "small")
+            XCTAssertGreaterThanOrEqual(small, 44, channel)
+            XCTAssertLessThan(small, regular, channel)
+            XCTAssertEqual(try height(channel, size: "system"), regular, channel)
+        }
+        XCTAssertEqual(try height("rss", size: "small"), 44)
     }
     @MainActor func testRSSSavePrependsAndPreservesEditedPosition() async throws {
         let defaults = UserDefaults.standard
