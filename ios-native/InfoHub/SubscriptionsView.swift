@@ -9,7 +9,7 @@ struct SubscriptionsView: View {
     private let horizontalInset: CGFloat = 24
 
     var body: some View {
-        let inset = store.feedDensity.spacing(12)
+        let inset = store.feedDensity.spacing(8)
         ScrollViewReader { proxy in
         List {
             Section {
@@ -30,7 +30,8 @@ struct SubscriptionsView: View {
                             get: { channel.enabled },
                             set: { store.setChannelEnabled($0, id: channel.id) }
                         )).labelsHidden().disabled(!channel.supported)
-                    }.padding(.vertical, store.feedDensity.spacing(6))
+                    }
+                        .frame(minHeight: 44)
                         .listRowInsets(EdgeInsets(top: inset, leading: horizontalInset, bottom: inset, trailing: horizontalInset))
                         .listRowBackground(Color.clear)
                         .swipeActions {
@@ -38,6 +39,7 @@ struct SubscriptionsView: View {
                                 Button("删除", role: .destructive) {
                                     store.removeRSS(id: channel.id)
                                 }
+                                .tint(.red)
                                 Button("编辑") { editing = channel }.tint(.blue)
                             }
                         }

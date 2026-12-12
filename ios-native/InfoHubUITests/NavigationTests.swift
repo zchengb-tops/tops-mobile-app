@@ -819,6 +819,35 @@ final class NavigationTests: XCTestCase {
             app.terminate()
         }
     }
+    func testRSSSwipeActionsInBothAppearances() throws {
+        for appearance in ["dark", "light"] {
+            let app = launchRSSFixture(scenario: "feed", appearance: appearance, run: "swipe-actions")
+            let feed = app.switches["订阅 测试资讯 a"].firstMatch
+            waitUntilHittable(feed)
+            feed.swipeLeft()
+            let delete = app.buttons["删除"].firstMatch
+            let edit = app.buttons["编辑"].firstMatch
+            waitUntilHittable(delete)
+            waitUntilHittable(edit)
+            XCTAssertEqual(edit.frame.height, delete.frame.height, accuracy: 1)
+            XCTAssertGreaterThanOrEqual(delete.frame.height, 44)
+            XCTAssertLessThanOrEqual(delete.frame.height, 64)
+            capture(app, "RSS-swipe-\(appearance)")
+
+            // The label can remain hittable even when it is white on white.
+            let image = try XCTUnwrap(delete.screenshot().image.cgImage)
+            let pixel = try XCTUnwrap(CGContext(data: nil, width: 1, height: 1, bitsPerComponent: 8,
+                bytesPerRow: 4, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+            pixel.draw(image, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+            let rgb = try XCTUnwrap(pixel.data?.assumingMemoryBound(to: UInt8.self))
+            XCTAssertGreaterThan(Int(rgb[0]) - Int(max(rgb[1], rgb[2])), 60, "Delete should stay red in \(appearance) mode")
+
+            edit.tap()
+            waitUntilHittable(app.textFields["rss-editor-name"])
+            app.buttons["rss-editor-cancel"].tap()
+            app.terminate()
+        }
+    }
     func testRemovingRSSSubscriptionKeepsOtherChannels() {
         let app = launchRSSFixture()
         app.buttons["rss-recommendations-entry"].tap()
@@ -964,10 +993,11 @@ final class NavigationTests: XCTestCase {
             app.terminate()
         }
     }
-    private func launchRSSFixture(scenario: String = "success", appearance: String = "light") -> XCUIApplication {
+    private func launchRSSFixture(scenario: String = "success", appearance: String = "light",
+                                  run: String = UUID().uuidString) -> XCUIApplication {
         let app = XCUIApplication()
         app.launchEnvironment["INFOHUB_UI_TEST_RSS"] = scenario
-        app.launchEnvironment["INFOHUB_UI_TEST_RSS_RUN"] = UUID().uuidString
+        app.launchEnvironment["INFOHUB_UI_TEST_RSS_RUN"] = run
         app.launchArguments = ["-native.appearance", appearance == "dark" ? "dark" : "light", "-native.selectedChannel", "sina",
                                "-native.readingSize", "system", "-native.syncEnabled", "NO"]
         if appearance == "accessibility" {
