@@ -5,23 +5,42 @@ final class NavigationTests: XCTestCase {
     func testLoginPromptIconActionsRemainAccessible() {
         let app = XCUIApplication()
         app.launchEnvironment["INFOHUB_UI_TEST_RSS"] = "success"
+        app.launchEnvironment["INFOHUB_UI_TEST_LOGIN"] = "success"
         app.launchEnvironment["INFOHUB_TEST_FAKE_CREDENTIALS"] = "1"
         app.launchArguments = ["-native.appearance", "light", "-native.selectedChannel", "sina", "-native.syncEnabled", "NO"]
         app.launch()
         app.buttons["nav-2"].tap()
         app.buttons["settings-sync"].tap()
-        let prompt = app.alerts["请先登录"]
-        XCTAssertTrue(prompt.waitForExistence(timeout: 5))
-        XCTAssertTrue(prompt.buttons["取消"].exists)
-        XCTAssertTrue(prompt.buttons["去登录"].exists)
+        let close = app.buttons["sync-login-close"]
+        let login = app.buttons["sync-login-continue"]
+        waitUntilHittable(close)
+        waitUntilHittable(login)
+        // The top close control and bottom email button span the card, with unequal insets.
+        let controls = close.frame.union(login.frame)
+        XCTAssertEqual(login.frame.midX, app.frame.midX, accuracy: 2)
+        XCTAssertEqual(controls.midY, app.frame.midY, accuracy: 10)
+        let discovery = app.buttons["nav-0"]
+        XCTAssertFalse(discovery.exists && discovery.isHittable)
+        XCTAssertFalse(app.textFields["login-email"].exists)
+        XCTAssertEqual(close.label, "取消")
+        XCTAssertEqual(login.label, "使用邮箱登录")
+        XCTAssertGreaterThanOrEqual(close.frame.height, 44)
+        XCTAssertGreaterThanOrEqual(login.frame.height, 44)
+        XCTAssertFalse(close.frame.intersects(login.frame))
         capture(app, "Login-prompt-icon-actions")
-        prompt.buttons["取消"].tap()
-        XCTAssertTrue(prompt.waitForNonExistence(timeout: 5))
+        close.tap()
+        XCTAssertTrue(login.waitForNonExistence(timeout: 5))
+        XCTAssertFalse(app.textFields["login-email"].exists)
+        waitUntilHittable(app.buttons["settings-sync"])
         app.buttons["settings-sync"].tap()
-        prompt.buttons["去登录"].tap()
-        XCTAssertTrue(app.textFields["login-email"].waitForExistence(timeout: 5))
+        waitUntilHittable(login)
+        login.tap()
+        waitUntilHittable(app.textFields["login-email"])
+        XCTAssertFalse(login.exists)
         capture(app, "Login-icon-action")
         app.buttons["login-close"].tap()
+        waitUntilHittable(app.buttons["settings-sync"])
+        XCTAssertFalse(login.exists)
     }
 
     func testEditProfileNameAndRestore() {
@@ -1016,6 +1035,31 @@ final class NavigationTests: XCTestCase {
         XCTAssertLessThan(size.frame.maxY, sync.frame.minY)
     }
 
+    func testMyReadingSizeChangesTextAndKeepsControlsUsable() {
+        let app = XCUIApplication()
+        app.launchEnvironment["INFOHUB_UI_TEST_RSS"] = "success"
+        app.launchEnvironment["INFOHUB_TEST_FAKE_CREDENTIALS"] = "1"
+        app.launchArguments = ["-native.appearance", "dark", "-native.readingSize", "system", "-native.selectedChannel", "sina"]
+        app.launch()
+        app.buttons["nav-2"].tap()
+        let settings = app.scrollViews["settings-scroll"]
+        let picker = app.buttons["reading-size-picker"]
+        waitUntilHittable(picker)
+        // Measure text itself. Row spacing also changes in Small.
+        let sync = app.buttons["settings-sync"]
+        let labels = [settings.staticTexts["我的"], settings.staticTexts["使用邮箱登录"],
+                      sync.staticTexts["订阅同步"], sync.staticTexts["未登录"]]
+        let standardHeights = labels.map { $0.frame.height }
+        for (size, label, scale) in [("small", "小", 0.9), ("large", "大", 1.2), ("standard", "标准", 1.0)] {
+            selectPreference(app, picker, label)
+            capture(app, "My-reading-\(size)")
+            XCTAssertGreaterThanOrEqual(picker.frame.height, 44)
+            for (text, height) in zip(labels, standardHeights) {
+                XCTAssertEqual(text.frame.height, height * CGFloat(scale), accuracy: 1, "\(text.label) at \(size)")
+            }
+        }
+    }
+
     func testConciseSettingsAndSecondaryPages() {
         let app = XCUIApplication()
         app.launchEnvironment["INFOHUB_UI_TEST_RSS"] = "success"
@@ -1051,18 +1095,18 @@ final class NavigationTests: XCTestCase {
             waitUntilHittable(sync)
             XCTAssertEqual(sync.frame.height, regularHeight, accuracy: 1)
             sync.tap()
-            let prompt = app.alerts["请先登录"]
-            XCTAssertTrue(prompt.waitForExistence(timeout: 5))
+            let prompt = app.buttons["sync-login-continue"]
+            waitUntilHittable(prompt)
             XCTAssertFalse(app.scrollViews["sync-scroll"].exists, "Logged-out users must not enter disabled sync settings")
             XCTAssertFalse(app.textFields["login-email"].exists, "Ask before opening login")
             capture(app, "My-sync-login-confirm-\(appearance)")
-            prompt.buttons["取消"].tap()
+            app.buttons["sync-login-close"].tap()
             XCTAssertTrue(prompt.waitForNonExistence(timeout: 5))
             XCTAssertTrue(app.scrollViews["settings-scroll"].exists)
             XCTAssertFalse(app.textFields["login-email"].exists)
             app.buttons["settings-sync"].tap()
             XCTAssertTrue(prompt.waitForExistence(timeout: 5))
-            prompt.buttons["去登录"].tap()
+            prompt.tap()
             let email = app.textFields["login-email"]
             waitUntilHittable(email)
             XCTAssertFalse(app.scrollViews["sync-scroll"].exists)

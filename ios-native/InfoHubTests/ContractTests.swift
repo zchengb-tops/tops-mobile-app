@@ -615,9 +615,11 @@ final class ContractTests: XCTestCase {
         }
         for legacy in ["compact", "standard", "spacious"] {
             defaults.set(legacy, forKey: "native.feedDensity")
-            for size in ["small", "system", "large"] {
+            for (size, scale) in [("small", 0.9), ("system", 1.0), ("large", 1.2)] {
                 defaults.set(size, forKey: "native.readingSize")
-                XCTAssertEqual(AppStore().feedDensity, size == "small" ? .compact : .standard)
+                let store = AppStore()
+                XCTAssertEqual(store.feedDensity, size == "small" ? .compact : .standard)
+                XCTAssertEqual(store.readingScale, CGFloat(scale))
             }
         }
     }

@@ -3,12 +3,15 @@ import PhotosUI
 import ImageIO
 import UniformTypeIdentifiers
 
+enum LoginDestination {
+    case syncPrompt, email
+}
+
 struct SettingsView: View {
     @Environment(AppStore.self) private var store
     @Environment(\.dynamicTypeSize) private var typeSize
     @ScaledMetric(relativeTo: .body) private var avatarSize: CGFloat = 44
-    @State private var login = false
-    @State private var confirmLogin = false
+    let presentLogin: (LoginDestination) -> Void
     @State private var syncPresented = false
     @State private var editProfile = false
 
@@ -17,7 +20,7 @@ struct SettingsView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 28) {
                 HStack {
-                    Text("我的").font(.largeTitle.bold()).tracking(-1).accessibilityAddTraits(.isHeader)
+                    Text("我的").channelText(34, weight: .bold).tracking(-1).accessibilityAddTraits(.isHeader)
                     Spacer(minLength: 16)
                     Image("InfoHubLogo").resizable().scaledToFit().frame(width: 32, height: 32).accessibilityHidden(true)
                 }
@@ -30,7 +33,7 @@ struct SettingsView: View {
                         ("small", "小"), ("system", "标准"), ("large", "大")
                     ]).accessibilityIdentifier("reading-size-picker")
                     Button {
-                        if store.loggedIn { syncPresented = true } else { confirmLogin = true }
+                        if store.loggedIn { syncPresented = true } else { presentLogin(.syncPrompt) }
                     } label: {
                         settingsRow("订阅同步", icon: .sync,
                                     value: store.loggedIn ? (store.syncEnabled ? "自动同步" : "手动同步") : "未登录")
@@ -66,16 +69,9 @@ struct SettingsView: View {
             .onChange(of: store.loggedIn) { _, loggedIn in
                 if !loggedIn { editProfile = false }
             }
-            .sheet(isPresented: $login) { LoginView().environment(\.appFooterHeight, 0) }
             .sheet(isPresented: $editProfile) {
                 ProfileEditorView(profile: store.userInfo, sessionToken: Credential.shared.token)
                     .environment(\.appFooterHeight, 0)
-            }
-            .alert("请先登录", isPresented: $confirmLogin) {
-                Button(role: .cancel) {} label: { Text("×").accessibilityLabel("取消") }.accessibilityLabel("取消")
-                Button { login = true } label: { Text("→").accessibilityLabel("去登录") }.accessibilityLabel("去登录")
-            } message: {
-                Text("登录后即可管理云端订阅，同时在不同设备间保持同步")
             }
     }
     @ViewBuilder private var account: some View {
@@ -90,7 +86,7 @@ struct SettingsView: View {
                 }.contentShape(Rectangle())
             }.accessibilityIdentifier("account-details-entry").accessibilityHint("编辑个人资料")
         } else {
-            Button { login = true } label: {
+            Button { presentLogin(.email) } label: {
                 HStack(spacing: 12) {
                     accountLabel
                     rowIndicator("chevron.right")
@@ -108,9 +104,9 @@ struct SettingsView: View {
                 .clipShape(Circle()).accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 6) {
                 let name = (store.userInfo ?? .null)["name"].text
-                Text(store.loggedIn ? (name.nilIfEmpty ?? store.email) : "使用邮箱登录").font(.title3.weight(.semibold))
+                Text(store.loggedIn ? (name.nilIfEmpty ?? store.email) : "使用邮箱登录").channelText(20, weight: .semibold)
                     .fixedSize(horizontal: false, vertical: true)
-                Text(store.loggedIn ? (name.isEmpty ? "已登录" : store.email) : "在不同设备间同步订阅").font(.footnote).foregroundStyle(.secondary)
+                Text(store.loggedIn ? (name.isEmpty ? "已登录" : store.email) : "在不同设备间同步订阅").channelText(13).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
             Spacer(minLength: 0)
@@ -148,21 +144,82 @@ struct SettingsView: View {
         HStack(spacing: 14) {
             icon.frame(width: min(avatarSize, 80))
             VStack(alignment: .leading, spacing: 4) {
-                Text(title).font(.subheadline.weight(.medium)).fixedSize(horizontal: false, vertical: true)
-                if typeSize.isAccessibilitySize, let value { Text(value).font(.footnote).foregroundStyle(.secondary) }
+                Text(title).channelText(15, weight: .medium).fixedSize(horizontal: false, vertical: true)
+                if typeSize.isAccessibilitySize, let value { Text(value).channelText(13).foregroundStyle(.secondary) }
                 if typeSize.isAccessibilitySize, let badge { actionBadge(badge) }
             }
             Spacer(minLength: 8)
-            if !typeSize.isAccessibilitySize, let value { Text(value).font(.footnote).foregroundStyle(.secondary) }
+            if !typeSize.isAccessibilitySize, let value { Text(value).channelText(13).foregroundStyle(.secondary) }
             if !typeSize.isAccessibilitySize, let badge { actionBadge(badge) }
             if let accessory { rowIndicator(accessory) }
         }.padding(.vertical, store.feedDensity.spacing(6))
             .frame(minHeight: store.feedDensity == .compact ? 48 : 56).contentShape(Rectangle())
     }
     private func actionBadge(_ title: String) -> some View {
-        Text(title).font(.caption2.weight(.semibold)).foregroundStyle(.primary)
+        Text(title).channelText(11, weight: .semibold).foregroundStyle(.primary)
             .padding(.horizontal, 8).padding(.vertical, 4)
             .background(Color(uiColor: .tertiarySystemFill), in: Capsule())
+    }
+}
+
+struct SyncLoginPrompt: View {
+    let onCancel: () -> Void
+    let onLogin: () -> Void
+
+    var body: some View {
+        ZStack {
+            Color.black.opacity(0.46)
+                .onTapGesture(perform: onCancel)
+                .accessibilityHidden(true)
+            ViewThatFits(in: .vertical) {
+                content.fixedSize(horizontal: false, vertical: true)
+                ScrollView { content }
+            }
+            .frame(maxWidth: 320)
+            .background(Color(uiColor: .secondarySystemGroupedBackground), in: .rect(cornerRadius: 26))
+            .overlay(alignment: .topTrailing) {
+                Button(action: onCancel) {
+                    Image(systemName: "xmark").font(.footnote.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 28, height: 28).background(.quaternary, in: Circle())
+                        .frame(width: 44, height: 44).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain).accessibilityLabel("取消").accessibilityIdentifier("sync-login-close")
+                .padding(6)
+            }
+            .accessibilityElement(children: .contain)
+            .accessibilityAddTraits(.isModal)
+            .accessibilityAction(.escape, onCancel)
+            .padding(.horizontal, 24).padding(.vertical, 16)
+        }
+    }
+
+    private var content: some View {
+        VStack(spacing: 0) {
+            ZStack {
+                Circle().fill(.orange).frame(width: 26, height: 26).offset(x: 19, y: -13)
+                Image(systemName: "cloud.fill").font(.system(size: 48))
+                    .foregroundStyle(Color(uiColor: .systemGray5))
+                SettingsIcon.sync.offset(y: 4)
+            }
+            .frame(height: 54).accessibilityHidden(true)
+            Text("同步订阅").font(.title3.weight(.semibold)).accessibilityAddTraits(.isHeader)
+                .padding(.top, 12)
+            Text("登录后即可跨设备同步订阅和总览。")
+                .font(.subheadline).foregroundStyle(.secondary)
+                .multilineTextAlignment(.center).padding(.top, 6)
+            Button(action: onLogin) {
+                Label("使用邮箱登录", systemImage: "envelope")
+                    .font(.body.weight(.semibold))
+                    .foregroundStyle(Color(uiColor: .systemBackground))
+                    .frame(maxWidth: .infinity, minHeight: 48)
+                    .background(Color.primary, in: .rect(cornerRadius: 14))
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain).accessibilityIdentifier("sync-login-continue")
+            .padding(.top, 22)
+        }
+        .padding(20).padding(.top, 6)
     }
 }
 

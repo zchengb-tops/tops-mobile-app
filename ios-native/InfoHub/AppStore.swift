@@ -45,7 +45,7 @@ enum FeedDensity: String, CaseIterable, Identifiable {
     var readingSize = UserDefaults.standard.string(forKey: "native.readingSize") ?? "system" {
         didSet { UserDefaults.standard.set(readingSize, forKey: "native.readingSize") }
     }
-    var readingScale: CGFloat { readingSize == "small" ? 0.8 : readingSize == "large" ? 1.2 : 1 }
+    var readingScale: CGFloat { readingSize == "small" ? 0.9 : readingSize == "large" ? 1.2 : 1 }
     var feedDensity: FeedDensity { readingSize == "small" ? .compact : .standard }
     let overview: OverviewPreferences
     var syncEnabled = UserDefaults.standard.bool(forKey: "native.syncEnabled") {
