@@ -56,6 +56,7 @@ enum FeedDensity: String, CaseIterable, Identifiable {
     }
     var lastSync = UserDefaults.standard.string(forKey: "native.lastSync") ?? "尚未同步"
     let api: API
+    let polymarket: PolymarketFeed
     private let cacheURL = URL.applicationSupportDirectory.appendingPathComponent("InfoHub/news.json")
     private var syncTask: Task<Void, Never>?
     private var profileTask: Task<Void, Never>?
@@ -65,6 +66,7 @@ enum FeedDensity: String, CaseIterable, Identifiable {
 
     init(api: API = API(), overviewDefaults: UserDefaults = .standard) {
         self.api = api
+        polymarket = PolymarketFeed(api: api)
         overview = OverviewPreferences(defaults: overviewDefaults)
         if let data = UserDefaults.standard.data(forKey: "native.channels"), let raw = try? JSONDecoder().decode([JSON].self, from: data) { channels = raw.map(Channel.init) }
         if let data = try? Data(contentsOf: cacheURL), let cached = try? JSONDecoder().decode(JSON.self, from: data) {
@@ -87,7 +89,9 @@ enum FeedDensity: String, CaseIterable, Identifiable {
     func start() async {
         if loggedIn { refreshUserInfo() }
         do {
-            let defaults = try await api.request("news-channels/default").array.map(Channel.init)
+            let defaults = try await api.request("news-channels/default", query: [
+                URLQueryItem(name: "supportsPolymarket", value: "true")
+            ]).array.map(Channel.init)
             channels = Channel.mobileCatalog(existing: channels, remote: defaults)
             persistChannels()
         } catch {

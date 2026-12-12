@@ -14,6 +14,8 @@
 		9100A0000000000000000030 /* OverviewSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9100A0000000000000000031 /* OverviewSettings.swift */; };
 		9100A0000000000000000032 /* OverviewEditor.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9100A0000000000000000033 /* OverviewEditor.swift */; };
 		8CE5D8A12EF442C8A8A2D8A1 /* CodexRadarView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8CE5D8A12EF442C8A8A2D8A2 /* CodexRadarView.swift */; };
+		DA7A6AD22EF442C8A8A2D8A1 /* Polymarket.swift in Sources */ = {isa = PBXBuildFile; fileRef = DA7A6AD22EF442C8A8A2D8A2 /* Polymarket.swift */; };
+		DA7A6AD32EF442C8A8A2D8A1 /* PolymarketView.swift in Sources */ = {isa = PBXBuildFile; fileRef = DA7A6AD32EF442C8A8A2D8A2 /* PolymarketView.swift */; };
 		01A7728FA8E2CCAAA52F205C /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = F638B8A170E042190C5554F1 /* PrivacyInfo.xcprivacy */; };
 		01A7728FA8E2CCAAA52F204C /* Ionicons-LICENSE.txt in Resources */ = {isa = PBXBuildFile; fileRef = F638B8A170E042190C5554E1 /* Ionicons-LICENSE.txt */; };
 		13A7516A5EE71C0F9A12B8EE /* Foundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 8FC7159FCCE998CFFE0EDEBD /* Foundation.framework */; };
@@ -61,6 +63,8 @@
 		9100A0000000000000000031 /* OverviewSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OverviewSettings.swift; sourceTree = "<group>"; };
 		9100A0000000000000000033 /* OverviewEditor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OverviewEditor.swift; sourceTree = "<group>"; };
 		8CE5D8A12EF442C8A8A2D8A2 /* CodexRadarView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CodexRadarView.swift; sourceTree = "<group>"; };
+		DA7A6AD22EF442C8A8A2D8A2 /* Polymarket.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Polymarket.swift; sourceTree = "<group>"; };
+		DA7A6AD32EF442C8A8A2D8A2 /* PolymarketView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PolymarketView.swift; sourceTree = "<group>"; };
 		F638B8A170E042190C5554F1 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; lastKnownFileType = text.xml; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
 		1D16DF0666F1F77A0EAB72E9 /* InfoHubTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = InfoHubTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		35A85558A10483B9F2CC0FCE /* API.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = API.swift; sourceTree = "<group>"; };
@@ -132,6 +136,8 @@
 				9100A0000000000000000031 /* OverviewSettings.swift */,
 				9100A0000000000000000033 /* OverviewEditor.swift */,
 				8CE5D8A12EF442C8A8A2D8A2 /* CodexRadarView.swift */,
+				DA7A6AD22EF442C8A8A2D8A2 /* Polymarket.swift */,
+				DA7A6AD32EF442C8A8A2D8A2 /* PolymarketView.swift */,
 				A7E28994E095925F6E4939D9 /* InfoHubApp.swift */,
 				6EFF36471727628525964426 /* Models.swift */,
 				4B0ED6A33E8A712209C57CAB /* PodcastPlayer.swift */,
@@ -329,6 +335,8 @@
 				9100A0000000000000000030 /* OverviewSettings.swift in Sources */,
 				9100A0000000000000000032 /* OverviewEditor.swift in Sources */,
 				8CE5D8A12EF442C8A8A2D8A1 /* CodexRadarView.swift in Sources */,
+				DA7A6AD22EF442C8A8A2D8A1 /* Polymarket.swift in Sources */,
+				DA7A6AD32EF442C8A8A2D8A1 /* PolymarketView.swift in Sources */,
 				E74FD57769232BE2E493EBDC /* InfoHubApp.swift in Sources */,
 				44A660D9CCB01D296FC0E3A9 /* Models.swift in Sources */,
 				67CD539C779D680DDE3D0257 /* PodcastPlayer.swift in Sources */,

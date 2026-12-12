@@ -64,6 +64,7 @@ private struct ChannelRail: View {
     let swipe: ChannelSwipe
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.displayScale) private var displayScale
+    @Environment(\.colorScheme) private var colorScheme
     @State private var rssMenuImages: [URL: UIImage] = [:]
 
     private var selectionAnimation: Animation? {
@@ -87,6 +88,7 @@ private struct ChannelRail: View {
                             Button { selection = id } label: {
                                 HStack(spacing: 6) {
                                     ChannelIcon(channel: channel, onRSSImage: cacheRSSMenuImage)
+                                        .environment(\.colorScheme, isSelected && id == Polymarket.code ? .dark : colorScheme)
                                         .frame(width: 20, height: 20)
                                     Text(channel.title).channelText(14)
                                         .lineLimit(1).fixedSize(horizontal: true, vertical: false)
@@ -329,7 +331,13 @@ struct ChannelFeed: View, Equatable {
                 // The viewport-sized map already budgets for the footer; article-only clearance would create a blank scroll range.
                 .avoidsAppFooter(readingClearance: readingClearance)
                 .background((channel.isRSS && rssViewMode == "card" && colorScheme == .light ? Color(white: 0.975) : Color(uiColor: .systemBackground)).ignoresSafeArea())
-                .refreshable { await store.refresh() }
+                .refreshable {
+                    if channel.code == Polymarket.code && !channel.isRSS {
+                        await store.polymarket.refresh()
+                    } else {
+                        await store.refresh()
+                    }
+                }
                 .accessibilityIdentifier("feed-\(channel.id)")
                 .accessibilityValue(density.title)
                 .overlay(alignment: .bottomTrailing) {
@@ -392,6 +400,8 @@ struct ChannelFeed: View, Equatable {
             }
         } else if channel.code == CodexRadar.code, !channel.isRSS {
             CodexRadarContent()
+        } else if channel.code == Polymarket.code, !channel.isRSS {
+            PolymarketContent(feed: store.polymarket, width: viewportSize.width)
         } else {
             if channel.code == "arena" {
                 ViewThatFits(in: .horizontal) {

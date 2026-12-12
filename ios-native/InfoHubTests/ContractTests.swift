@@ -1180,6 +1180,134 @@ final class ContractTests: XCTestCase {
         XCTAssertEqual(ApplePodcasts.releaseLabel(for: lastYear, now: now, calendar: calendar), "2025年12月31日")
     }
 
+    func testPolymarketAdoptsExtensionCatalogWithoutOverwritingOptOut() throws {
+        let remote = Channel(.object(["channelCode": .string("polymarket"), "id": .number(20),
+            "isAppEnabled": .bool(false), "isExtensionEnabled": .bool(true), "isDefaultSubscribed": .bool(true)]))
+        let catalog = Channel.mobileCatalog(existing: [], remote: [remote])
+        var market = try XCTUnwrap(catalog.first { $0.code == Polymarket.code })
+        XCTAssertTrue(market.enabled)
+        XCTAssertFalse(market.availableInOverview)
+        XCTAssertNotNil(UIImage(named: market.assetName))
+        market.enabled = false
+        market.raw["unknown"] = .string("preserve")
+        let merged = Channel.mobileCatalog(existing: [market], remote: [remote])
+        XCTAssertEqual(merged.filter { $0.code == Polymarket.code }, [market])
+    }
+
+    func testPolymarketValidatesEventsAndPreservesZeroValues() throws {
+        let data = Data(#"""
+        {"events":[
+          {"title":"Bad link","slug":"../../other","outcomes":[{"label":"Yes","probability":1}]},
+          {"title":" Launch? ","slug":"launch","volume24hUsd":0,"categories":["science","tech"],
+           "iconUrl":"https://zchengb.top/polymarket/media/space%20mission.png",
+           "outcomes":[{"label":"Yes","probability":0,"volume24hUsd":-1},{"label":"Unknown","probability":"1"},
+              {"label":"No","probability":1,"volume24hUsd":0,"iconUrl":"https://zchengb.top/polymarket/media/../bad.jpg"}]},
+          {"title":"New","slug":"new","categories":["unknown"],"iconUrl":"https://another.invalid/polymarket/media/a.jpg",
+           "outcomes":[{"label":"A","probability":0.5},{"label":"B","probability":0.5}]}
+        ],"fetchedAt":"2026-12-12T13:00:11.868416Z","nextCursor":"xy_0-=="}
+        """#.utf8)
+        var raw = try JSONDecoder().decode(JSON.self, from: data)
+        let page = try Polymarket(payload: raw, category: .all)
+        XCTAssertNotNil(page.fetchedAt)
+        XCTAssertEqual(page.events.map(\.id), ["launch", "new"])
+        let event = try XCTUnwrap(page.events.first)
+        XCTAssertEqual(event.article.title, "Launch?")
+        XCTAssertEqual(event.article.url?.absoluteString, Polymarket.home + "event/launch")
+        XCTAssertNotNil(event.icon)
+        XCTAssertEqual(event.volume, 0)
+        XCTAssertEqual(event.outcomes.map(\.label), ["是", "否"])
+        XCTAssertEqual(event.outcomes.map(\.probability), [0, 1])
+        XCTAssertEqual(event.outcomes.map(\.volume), [nil, 0])
+        XCTAssertNil(event.outcomes.last?.icon)
+        XCTAssertEqual(event.leader, 1)
+        XCTAssertEqual(page.events.last?.leader, 0)
+        XCTAssertNil(page.events.last?.volume)
+        XCTAssertNil(page.events.last?.icon)
+        XCTAssertEqual(try Polymarket(payload: raw, category: .science).events.map(\.id), ["launch"])
+        XCTAssertEqual(try Polymarket(payload: raw, category: .other).events.map(\.id), ["new"])
+        XCTAssertTrue(try Polymarket(payload: raw, category: .sports).events.isEmpty)
+        raw["nextCursor"] = .string("../invalid")
+        XCTAssertThrowsError(try Polymarket(payload: raw, category: .all))
+        raw["nextCursor"] = .null
+        raw["events"] = .array([.null])
+        XCTAssertThrowsError(try Polymarket(payload: raw, category: .all))
+        raw["events"] = .array([])
+        XCTAssertTrue(try Polymarket(payload: raw, category: .all).events.isEmpty)
+    }
+
+    @MainActor func testPolymarketPagingRetryAndCategoryChanges() async throws {
+        let suite = "Polymarket-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [ProfileFixtureProtocol.self]
+        let session = URLSession(configuration: configuration)
+        defer {
+            session.invalidateAndCancel()
+            ProfileFixtureProtocol.handler = nil
+            defaults.removePersistentDomain(forName: suite)
+        }
+        let api = API(baseURL: try XCTUnwrap(URL(string: "https://profile.invalid/api")), session: session)
+        let feed = PolymarketFeed(api: api, defaults: defaults)
+        let first = #"{"slug":"one","title":"One","outcomes":[{"label":"Yes","probability":0.6}]}"#
+        let second = #"{"slug":"two","title":"Two","categories":["tech"],"outcomes":[{"label":"No","probability":0.2}]}"#
+        ProfileFixtureProtocol.handler = { request in
+            XCTAssertNil(request.value(forHTTPHeaderField: "Authorization"))
+            XCTAssertFalse(request.httpShouldHandleCookies)
+            switch request.url?.path {
+            case "/polymarket/api/events": return (200, #"{"events":[\#(first),\#(first)],"nextCursor":"A"}"#, 0)
+            case "/polymarket/api/events/all/A": return (200, #"{"events":[\#(first),\#(second)],"nextCursor":"B"}"#, 0)
+            case "/polymarket/api/events/all/B": return (200, #"{"events":[],"nextCursor":"A"}"#, 0)
+            default: XCTFail("Unexpected feed request"); return (400, "", 0)
+            }
+        }
+        await feed.refresh()
+        XCTAssertEqual(feed.events.map(\.id), ["one"])
+        await feed.loadMore()
+        XCTAssertEqual(feed.events.map(\.id), ["one", "two"])
+        await feed.loadMore()
+        XCTAssertEqual(feed.failure, .more)
+        XCTAssertNil(feed.automaticCursor)
+        XCTAssertEqual(feed.nextCursor, "B")
+        ProfileFixtureProtocol.handler = { _ in (503, "", 0) }
+        await feed.refresh()
+        XCTAssertEqual(feed.failure, .refresh)
+        XCTAssertEqual(feed.events.map(\.id), ["one", "two"])
+        let started = expectation(description: "The previous category is still loading")
+        ProfileFixtureProtocol.handler = { request in
+            if request.url?.path == "/polymarket/api/events/tech" { return (200, #"{"events":[\#(second)]}"#, 0) }
+            started.fulfill()
+            return (200, #"{"events":[\#(first)]}"#, 0.1)
+        }
+        let pending = Task { await feed.refresh() }
+        await fulfillment(of: [started], timeout: 2)
+        feed.select(.tech)
+        XCTAssertTrue(feed.events.isEmpty)
+        await feed.refresh()
+        await pending.value
+        XCTAssertEqual(feed.events.map(\.id), ["two"])
+        XCTAssertNil(feed.failure)
+        XCTAssertNil(feed.nextCursor)
+        XCTAssertEqual(PolymarketFeed(api: api, defaults: defaults).category, .tech)
+
+        ProfileFixtureProtocol.handler = { request in
+            switch request.url?.lastPathComponent {
+            case "tech": return (200, #"{"events":[],"nextCursor":"A"}"#, 0)
+            case "A": return (200, #"{"events":[],"nextCursor":"B"}"#, 0)
+            case "B": return (200, #"{"events":[],"nextCursor":"C"}"#, 0)
+            case "C": return (200, #"{"events":[\#(second)]}"#, 0)
+            default: XCTFail("Unexpected cursor"); return (400, "", 0)
+            }
+        }
+        await feed.refresh()
+        XCTAssertEqual(feed.automaticCursor, "A")
+        await feed.loadMore()
+        await feed.loadMore()
+        XCTAssertNil(feed.automaticCursor)
+        XCTAssertEqual(feed.nextCursor, "C", "After three empty pages manual loading must remain available")
+        await feed.loadMore()
+        XCTAssertEqual(feed.events.map(\.id), ["two"])
+    }
+
     func testApplePodcastsUsesPublishedCatalogAndPreservesOptOut() throws {
         let remote = Channel(.object(["channelCode": .string(ApplePodcasts.code), "title": .string("Apple Podcasts"),
             "isAppEnabled": .bool(false), "isExtensionEnabled": .bool(true), "isDefaultSubscribed": .bool(true)]))

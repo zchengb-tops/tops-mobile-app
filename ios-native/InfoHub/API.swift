@@ -92,6 +92,30 @@ struct API {
         return try await send(request, path: path, requiredToken: requiredToken)
     }
 
+    // The public proxy lives beside /api and must never receive the user's InfoHub token.
+    func polymarketPage(category: Polymarket.Category, cursor: String?) async throws -> Polymarket {
+        var url = baseURL.deletingLastPathComponent().appendingPathComponent("polymarket/api/events")
+        if category != .all || cursor != nil { url.appendPathComponent(category.rawValue) }
+        if let cursor {
+            guard Polymarket.validCursor(cursor) else { throw APIError.message("预测事件分页无效") }
+            url.appendPathComponent(cursor)
+        }
+        #if DEBUG
+        if ProcessInfo.processInfo.environment["INFOHUB_UI_TEST_RSS"] != nil ||
+            (ProcessInfo.processInfo.environment["INFOHUB_TEST_FAKE_CREDENTIALS"] == "1" && baseURL.host?.hasSuffix(".invalid") != true) {
+            throw APIError.message("测试请求必须使用隔离服务")
+        }
+        #endif
+        var request = URLRequest(url: url, timeoutInterval: 30)
+        request.httpShouldHandleCookies = false
+        let (data, response) = try await session.data(for: request)
+        guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
+            throw APIError.message("预测事件暂时不可用")
+        }
+        let payload = try JSONDecoder().decode(JSON.self, from: data)
+        return try Polymarket(payload: payload, category: category)
+    }
+
     func overviewSettings(token: String) async throws -> (settings: OverviewSettings, version: Int)? {
         let response = try await request("user/overview-settings", requiredToken: token)
         if response.object["content"] == .null, response.object["version"] == .null { return nil }

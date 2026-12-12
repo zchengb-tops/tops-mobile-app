@@ -28,7 +28,7 @@ enum OverviewSection: String, Codable, CaseIterable, Identifiable {
 }
 
 extension Channel {
-    var availableInOverview: Bool { supported && (isRSS ? enabled : code != "featured") }
+    var availableInOverview: Bool { supported && (isRSS ? enabled : code != "featured" && code != Polymarket.code) }
 
     var overviewDetailID: String {
         let labels = ["sina": "热搜", "zhihu": "热榜", "sspai": "近期文章", "36kr": "热门文章",
