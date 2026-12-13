@@ -1,17 +1,86 @@
 #!/usr/bin/env python3
 """Integration checks for the local Git-triggered TestFlight workflow."""
 
+import io
 import json
 import os
 from pathlib import Path
+import plistlib
 import shutil
 import subprocess
+import sys
 import tempfile
 import time
 import unittest
+from unittest.mock import patch
 
 
 TOOL = Path(__file__).resolve().parent
+sys.path.insert(0, str(TOOL))
+import local_testflight as release
+
+
+class UnlockTests(unittest.TestCase):
+    def test_only_the_active_unlocked_user_can_resume(self):
+        mine = {"kCGSSessionUserIDKey": os.getuid(), "kCGSSessionOnConsoleKey": True}
+        other = dict(mine, kCGSSessionUserIDKey=os.getuid() + 1)
+        for sessions, locked in [
+            ([mine], False),
+            ([dict(mine, CGSSessionScreenIsLocked=True)], True),
+            ([dict(mine, kCGSessionLoginDoneKey=False)], True),
+            ([dict(mine, kCGSSessionOnConsoleKey=False), other], True),
+            ([], True),
+        ]:
+            with self.subTest(sessions=sessions), patch.object(release.subprocess, "run") as run:
+                run.return_value.stdout = plistlib.dumps({"IOConsoleUsers": sessions})
+                self.assertEqual(release.mac_locked(), locked)
+
+    def test_unknown_session_data_stops_the_release(self):
+        with patch.object(release.subprocess, "run") as run:
+            run.return_value.stdout = plistlib.dumps({})
+            with self.assertRaisesRegex(RuntimeError, "console session"):
+                release.wait_for_unlock()
+
+    def test_unlock_wait_is_bounded(self):
+        with patch.object(release, "mac_locked", return_value=True), \
+                patch.object(release, "UNLOCK_TIMEOUT_SECONDS", 0), \
+                self.assertRaisesRegex(RuntimeError, "Timed out"):
+            release.wait_for_unlock()
+
+    def test_lock_during_signing_retries_only_once(self):
+        for args, error in [
+            (["archive"], "errSecInteractionNotAllowed"),
+            (["-exportArchive"], "error: exportArchive Failed to Use Accounts"),
+        ]:
+            failure = (65, release.stream_xcode_output([error + "\n"]))
+            with self.subTest(args=args), patch.object(release, "wait_for_unlock", return_value=True) as wait, \
+                    patch.object(release, "run_xcode_once", return_value=failure) as run:
+                with self.assertRaises(subprocess.CalledProcessError):
+                    release.run_command(["xcodebuild"] + args)
+                self.assertEqual(run.call_count, 2)
+                wait.assert_called_once()
+
+    def test_unlocked_account_failure_stops_without_retry(self):
+        output = release.stream_xcode_output(["error: exportArchive Failed to Use Accounts\n"])
+        with patch.object(release, "mac_locked", return_value=False), \
+                patch.object(release, "run_xcode_once", return_value=(70, output)) as run:
+            with self.assertRaises(subprocess.CalledProcessError):
+                release.run_command(["xcodebuild", "-exportArchive"])
+            run.assert_called_once()
+
+    def test_upload_in_progress_and_unrelated_errors_are_never_replayed(self):
+        for error in [
+            "Progress 50%: Uploading package\nerror: exportArchive Failed to Use Accounts\n",
+            "error: exportArchive Connection lost\n",
+            "errSecInteractionNotAllowed\n",
+        ]:
+            failure = (65, release.stream_xcode_output(io.StringIO(error)))
+            with self.subTest(error=error), patch.object(release, "wait_for_unlock") as wait, \
+                    patch.object(release, "run_xcode_once", return_value=failure) as run:
+                with self.assertRaises(subprocess.CalledProcessError):
+                    release.run_command(["xcodebuild", "-exportArchive"])
+                run.assert_called_once()
+                wait.assert_not_called()
 
 
 class LocalTestFlightTests(unittest.TestCase):
@@ -57,6 +126,15 @@ class LocalTestFlightTests(unittest.TestCase):
         return subprocess.run(args, cwd=cwd, env=self.env, capture_output=True, text=True, check=check)
 
     def install_fake_xcode(self):
+        ioreg = self.bin / "ioreg"
+        ioreg.write_text('''#!/usr/bin/env python3
+import os, pathlib, plistlib, sys
+locked = pathlib.Path(os.environ["FAKE_XCODE_RECORD"] + ".locked").exists()
+session = {"kCGSSessionUserIDKey": os.getuid(), "kCGSSessionOnConsoleKey": True,
+           "CGSSessionScreenIsLocked": locked}
+plistlib.dump({"IOConsoleUsers": [session]}, sys.stdout.buffer)
+''')
+        ioreg.chmod(0o755)
         simulator = self.bin / "xcrun"
         simulator.write_text('''#!/usr/bin/env python3
 import json, os, pathlib, sys
@@ -111,6 +189,13 @@ if event["action"] == "test" and os.environ.get("FAKE_TEST_FAIL"):
     sys.exit(1)
 if event["action"] == "export" and os.environ.get("FAKE_EXPORT_FAIL"):
     sys.exit(1)
+if event["action"] == "export" and os.environ.get("FAKE_LOCK_ON_EXPORT"):
+    marker = pathlib.Path(str(record) + ".first")
+    if not marker.exists():
+        marker.touch()
+        pathlib.Path(str(record) + ".locked").touch()
+        print("error: exportArchive Failed to Use Accounts", file=sys.stderr)
+        sys.exit(70)
 print("Fake xcodebuild completed")
 ''')
         executable.chmod(0o755)
@@ -147,6 +232,32 @@ print("Fake xcodebuild completed")
         self.assertEqual(self.push().returncode, 0)
         time.sleep(0.3)
         self.assertEqual(len(self.events()), 3)
+
+    def test_locked_push_waits_before_reserving_a_build(self):
+        locked = Path(self.env["FAKE_XCODE_RECORD"] + ".locked")
+        locked.touch()
+        self.assertEqual(self.push().returncode, 0)
+        self.wait_for_log("Waiting for Mac unlock")
+        self.assertEqual(self.events(), [])
+        self.assertFalse((self.repo / "ios-native/build/local-testflight/last-build-number").exists())
+        script = self.repo / "ios-native/tool/local_testflight.py"
+        status = self.command("python3", str(script), "status", cwd=self.repo)
+        self.assertIn("waiting for Mac unlock", status.stdout)
+        locked.unlink()
+        self.wait_for_log("Upload completed", timeout=30)
+        self.assertEqual([event["action"] for event in self.events()], ["test", "archive", "export"])
+
+    def test_lock_during_export_reuses_the_archive_after_unlock(self):
+        self.env["FAKE_LOCK_ON_EXPORT"] = "1"
+        self.assertEqual(self.push().returncode, 0)
+        self.wait_for_log("Waiting for Mac unlock")
+        Path(self.env["FAKE_XCODE_RECORD"] + ".locked").unlink()
+        self.wait_for_log("Upload completed", timeout=30)
+        self.assertEqual([event["action"] for event in self.events()], ["test", "archive", "export", "export"])
+        self.assertEqual((self.repo / "ios-native/build/local-testflight/last-build-number").read_text().strip(), "31")
+        script = self.repo / "ios-native/tool/local_testflight.py"
+        self.assertIn("already uploaded", self.command("python3", str(script), "retry", cwd=self.repo).stdout)
+        self.assertEqual(len(self.events()), 4)
 
     def test_rejected_push_does_not_release(self):
         hook = self.remote / "hooks/pre-receive"

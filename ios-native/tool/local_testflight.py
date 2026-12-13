@@ -11,6 +11,8 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from pathlib import Path
 
@@ -25,6 +27,10 @@ HOOKS = ROOT / "ios-native/tool/git-hooks"
 WORKFLOW = ".github/workflows/ios-release.yml"
 # The last GitHub-published InfoHub 1.4 build confirmed before migration.
 BUILD_NUMBER_FLOOR = 30
+UNLOCK_POLL_SECONDS = 10
+UNLOCK_TIMEOUT_SECONDS = 24 * 60 * 60
+WAITING_FOR_UNLOCK = "Waiting for Mac unlock"
+RESUMED = "Mac unlocked"
 
 
 def clean_environment():
@@ -151,9 +157,87 @@ def launch_release(commit):
     print(f"Local TestFlight queued for {commit[:12]}. Log: {log_path}", file=sys.stderr)
 
 
-def run_command(command):
+def mac_locked():
+    # The login keychain can report unlocked while Xcode's protected items are locked.
+    result = subprocess.run(
+        ["ioreg", "-a", "-l", "-d1"], capture_output=True, check=True, timeout=10
+    )
+    registry = plistlib.loads(result.stdout)
+    sessions = registry.get("IOConsoleUsers") if isinstance(registry, dict) else None
+    if not isinstance(sessions, list):
+        raise RuntimeError("Cannot determine the macOS console session")
+    return not any(
+        session.get("kCGSSessionUserIDKey") == os.getuid()
+        and session.get("kCGSSessionOnConsoleKey")
+        and session.get("kCGSessionLoginDoneKey", True)
+        and not session.get("CGSSessionScreenIsLocked", False)
+        for session in sessions
+    )
+
+
+def wait_for_unlock():
+    if not mac_locked():
+        return False
+    print(f"{WAITING_FOR_UNLOCK} before continuing the local release.", flush=True)
+    deadline = time.monotonic() + UNLOCK_TIMEOUT_SECONDS
+    while True:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise RuntimeError("Timed out waiting for Mac unlock. Run retry after unlocking.")
+        time.sleep(min(UNLOCK_POLL_SECONDS, remaining))
+        if not mac_locked():
+            print(f"{RESUMED}. Resuming the local release.", flush=True)
+            return True
+
+
+def stream_xcode_output(output):
+    account_error = False
+    keychain_error = False
+    upload_started = False
+    for line in output:
+        if "error: exportArchive Failed to Use Accounts" in line:
+            account_error = True
+        if re.search(r"missing Xcode-Username|errSecInteractionNotAllowed|keychain is locked|(?<!\w)-25308\b", line, re.I):
+            keychain_error = True
+        if re.search(r"Progress \d+%:|Upload (?:succeeded|failed)|Uploading|Uploaded package", line, re.I):
+            upload_started = True
+        if "Failed to load credentials for" in line:
+            line = "Xcode could not access an account in Keychain.\n"
+        print(line, end="", flush=True)
+    return account_error, keychain_error, upload_started
+
+
+def run_xcode_once(command):
     print("$ " + " ".join(str(part) for part in command), flush=True)
-    subprocess.run(command, cwd=ROOT, env=clean_environment(), check=True, timeout=2700)
+    # Keep the log live and drain the pipe while the main thread enforces the timeout.
+    with subprocess.Popen(
+        command, cwd=ROOT, env=clean_environment(), stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT, text=True, errors="replace",
+    ) as process, ThreadPoolExecutor(max_workers=1) as reader:
+        diagnostics = reader.submit(stream_xcode_output, process.stdout)
+        try:
+            code = process.wait(timeout=2700)
+        except BaseException:
+            process.kill()
+            raise
+        return code, diagnostics.result()
+
+
+def run_command(command):
+    for attempt in range(2):
+        code, (account_error, keychain_error, upload_started) = run_xcode_once(command)
+        if code == 0:
+            return
+        # Export can reach Apple before xcodebuild exits. Only the initial
+        # account selection failure is safe to replay, never a transport error.
+        failed_before_upload = "-exportArchive" in command and account_error and not upload_started
+        failed_signing = "archive" in command and keychain_error
+        if code > 0 and attempt == 0 and (failed_before_upload or failed_signing) and wait_for_unlock():
+            print("Retrying the interrupted Xcode step once.", flush=True)
+            continue
+        if failed_before_upload:
+            print("Xcode could not select an App Store Connect account. Check team access in Xcode.", flush=True)
+        raise subprocess.CalledProcessError(code, command)
 
 
 def run_contract_tests(source, directory):
@@ -259,6 +343,7 @@ def release(commit, export_only=False):
         if not export_only and (completed / commit).is_file():
             print("This commit was already uploaded; skipping.", flush=True)
             return
+        wait_for_unlock()
         with tempfile.TemporaryDirectory(prefix="run-", dir=STATE) as temp:
             directory = Path(temp)
             source = directory / "source"
@@ -274,6 +359,7 @@ def release(commit, export_only=False):
             if extracted.returncode or archive_status:
                 raise RuntimeError("Could not create the committed source snapshot")
             run_contract_tests(source, directory)
+            wait_for_unlock()
             build = None if export_only else reserve_build_number(source)
             archive = directory / "InfoHub.xcarchive"
             command = [
@@ -297,6 +383,7 @@ def release(commit, export_only=False):
                     "manageAppVersionAndBuildNumber": not export_only,
                     "uploadSymbols": True,
                 }, file)
+            wait_for_unlock()
             run_command([
                 "xcodebuild", "-exportArchive", "-archivePath", str(archive),
                 "-exportOptionsPlist", str(options), "-exportPath", str(directory / "export"),
@@ -396,6 +483,8 @@ def main():
                     status = "failed"
                 elif "This commit was already uploaded" in contents:
                     status = "already uploaded"
+                elif contents.rfind(WAITING_FOR_UNLOCK) > contents.rfind(RESUMED):
+                    status = "waiting for Mac unlock"
                 else:
                     status = "incomplete; check log"
                 print(f"{status}: {path}")

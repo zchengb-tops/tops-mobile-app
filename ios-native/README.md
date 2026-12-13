@@ -128,8 +128,19 @@ Do not run releases from multiple machines at the same time:
 python3 ios-native/tool/local_testflight.py seed-build-number <latest-number>
 ```
 
-Xcode must be signed in to the team; keep the Mac awake and online during the build. A
-successful upload still needs Apple processing, and internal testing-group access
+Keep Xcode signed in to the team and the Mac online. The background worker
+checks the current user's console session before testing, archiving, and
+exporting. If the Mac is locked or another user is active, the worker waits
+up to 24 hours, checking every 10 seconds. The Git push can finish immediately.
+Use `python3 ios-native/tool/local_testflight.py status` to see a pending unlock.
+
+If the Mac locks during signing, the worker can retry that step once after
+unlock. It reuses the build number and, for an export retry, the verified
+archive. It only retries export when Xcode failed to select an account before
+upload started. Other failures need review. The worker must stay running.
+After a reboot or timeout, check App Store Connect before a manual retry.
+
+A successful upload still needs Apple processing, and internal testing-group access
 must be checked separately. Xcode's local upload does not update the manual
 Fastlane job's TestFlight testing notes. Local logs are under
 `ios-native/build/local-testflight`.
