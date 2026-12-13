@@ -1048,7 +1048,9 @@ final class ContractTests: XCTestCase {
         let bundle = Bundle.main
         XCTAssertNotNil(UIImage(named: "InfoHubLogo", in: bundle, compatibleWith: nil), "Bundle the original logo for the login heading")
         XCTAssertEqual(bundle.object(forInfoDictionaryKey: "ITSAppUsesNonExemptEncryption") as? Bool, false)
-        XCTAssertEqual(bundle.object(forInfoDictionaryKey: "UIAppFonts") as? [String], ["Ionicons.ttf"])
+        XCTAssertEqual(bundle.object(forInfoDictionaryKey: "UIAppFonts") as? [String], ["Ionicons.ttf", "MartinaPlantijn-Light.ttf"])
+        let arenaFont = try XCTUnwrap(UIFont(name: "MartinaPlantijn-Light", size: 24))
+        XCTAssertEqual(arenaFont.fontName, "MartinaPlantijn-Light")
         XCTAssertNotNil(bundle.url(forResource: "Ionicons", withExtension: "ttf"))
         let url = try XCTUnwrap(bundle.url(forResource: "PrivacyInfo", withExtension: "xcprivacy"))
         let privacy = try XCTUnwrap(PropertyListSerialization.propertyList(from: Data(contentsOf: url), format: nil) as? [String: Any])

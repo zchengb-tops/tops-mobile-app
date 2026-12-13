@@ -3030,7 +3030,12 @@ final class NavigationTests: XCTestCase {
         XCTAssertTrue(arena.waitForExistence(timeout: 5))
         arena.tap()
         XCTAssertTrue(app.segmentedControls.buttons["Labs"].waitForExistence(timeout: 5))
+        let description = app.staticTexts["arena-description"]
+        XCTAssertTrue(description.waitForExistence(timeout: 5))
+        XCTAssertTrue(description.label.contains("Agent Mode"))
+        XCTAssertGreaterThanOrEqual(description.frame.minY, app.segmentedControls.buttons["Labs"].frame.maxY)
         app.segmentedControls.buttons["Labs"].tap()
+        XCTAssertTrue(description.exists)
         let screenshot = XCTAttachment(screenshot: app.screenshot())
         screenshot.name = "Dark Arena labs"
         screenshot.lifetime = .keepAlways

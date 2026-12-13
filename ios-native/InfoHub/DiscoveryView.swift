@@ -404,19 +404,26 @@ struct ChannelFeed: View, Equatable {
             PolymarketContent(feed: store.polymarket, width: viewportSize.width)
         } else {
             if channel.code == "arena" {
-                ViewThatFits(in: .horizontal) {
-                    if !dynamicTypeSize.isAccessibilitySize {
-                        HStack(spacing: 0) {
-                            arenaTitle.fixedSize(horizontal: true, vertical: false)
-                            Spacer(minLength: 12)
-                            arenaPicker.frame(width: 148)
+                VStack(alignment: .leading, spacing: 4) {
+                    ViewThatFits(in: .horizontal) {
+                        if !dynamicTypeSize.isAccessibilitySize {
+                            HStack(spacing: 0) {
+                                arenaTitle.fixedSize(horizontal: true, vertical: false)
+                                Spacer(minLength: 12)
+                                arenaPicker.frame(width: 148)
+                            }
+                        }
+                        VStack(alignment: .leading, spacing: 4) {
+                            arenaTitle
+                            arenaPicker
                         }
                     }
-                    VStack(alignment: .leading, spacing: 4) {
-                        arenaTitle
-                        arenaPicker
-                    }
+                    Text("基于真实 Agent Mode 任务数据，模型通过随机分配参与评测。榜单综合任务成功、用户反馈、纠错能力与工具调用表现，衡量其在实际工作场景中的综合能力。")
+                        .channelText(12, lineHeight: 18).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityIdentifier("arena-description")
                 }
+                .padding(.bottom, density.spacing(6))
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.horizontal, 20).padding(.top, density.spacing(8))
             }
@@ -496,12 +503,8 @@ struct ChannelFeed: View, Equatable {
     }
     private var arenaTitle: some View {
         Link(destination: URL(string: "https://arena.ai/blog/agent-arena-methodology/")!) {
-            HStack(spacing: 6) {
-                Text("Agent Arena").channelText(20, weight: .semibold).tracking(-0.5)
-                Image(systemName: "arrow.up.right").font(.caption.weight(.semibold))
-                    .foregroundStyle(.secondary).accessibilityHidden(true)
-            }
-            .frame(minHeight: 44).contentShape(Rectangle())
+            Text("Agent Arena").channelText(24, family: "MartinaPlantijn-Light").tracking(-0.72)
+                .frame(minHeight: 44).contentShape(Rectangle())
         }
         .foregroundStyle(.primary)
         .accessibilityAddTraits(.isHeader)

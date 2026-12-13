@@ -27,6 +27,7 @@
 		80BDC1C32F7B3883346C3ACA /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = DE242DD76213CB4B17544077 /* Assets.xcassets */; };
 		94AE4D9D7CBB95DBD34EB131 /* ReaderView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC2024EF587EDB4B08814A22 /* ReaderView.swift */; };
 		B647AA60F5E9B86D850DB1DC /* Ionicons.ttf in Resources */ = {isa = PBXBuildFile; fileRef = 3BE40B90E113216B352800BC /* Ionicons.ttf */; };
+		AD2B7469C23511E5C80617AF /* MartinaPlantijn-Light.ttf in Resources */ = {isa = PBXBuildFile; fileRef = C7FD3623993AB94EFD12643A /* MartinaPlantijn-Light.ttf */; };
 		B7A47DB0E7927BFF2EF75F63 /* Foundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 8FC7159FCCE998CFFE0EDEBD /* Foundation.framework */; };
 		C37A6FD48DF78B2357C9DAC2 /* DiscoveryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4A778124F33DD979E05EA170 /* DiscoveryView.swift */; };
 		C513B11A33829EB2EB2094C4 /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 89E292790ED5F51195127315 /* SettingsView.swift */; };
@@ -69,6 +70,7 @@
 		1D16DF0666F1F77A0EAB72E9 /* InfoHubTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = InfoHubTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		35A85558A10483B9F2CC0FCE /* API.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = API.swift; sourceTree = "<group>"; };
 		3BE40B90E113216B352800BC /* Ionicons.ttf */ = {isa = PBXFileReference; includeInIndex = 1; path = Ionicons.ttf; sourceTree = "<group>"; };
+		C7FD3623993AB94EFD12643A /* MartinaPlantijn-Light.ttf */ = {isa = PBXFileReference; includeInIndex = 1; path = MartinaPlantijn-Light.ttf; sourceTree = "<group>"; };
 		438EC6A68FAD8536F3F1603A /* InfoHub.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = InfoHub.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		4A778124F33DD979E05EA170 /* DiscoveryView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = DiscoveryView.swift; sourceTree = "<group>"; };
 		4B0ED6A33E8A712209C57CAB /* PodcastPlayer.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = PodcastPlayer.swift; sourceTree = "<group>"; };
@@ -149,6 +151,7 @@
 				DE242DD76213CB4B17544077 /* Assets.xcassets */,
 				9100A0000000000000000021 /* LaunchScreen.storyboard */,
 				3BE40B90E113216B352800BC /* Ionicons.ttf */,
+				C7FD3623993AB94EFD12643A /* MartinaPlantijn-Light.ttf */,
 				F638B8A170E042190C5554E1 /* Ionicons-LICENSE.txt */,
 				F638B8A170E042190C5554F1 /* PrivacyInfo.xcprivacy */,
 			);
@@ -300,6 +303,7 @@
 				80BDC1C32F7B3883346C3ACA /* Assets.xcassets in Resources */,
 				9100A0000000000000000020 /* LaunchScreen.storyboard in Resources */,
 				B647AA60F5E9B86D850DB1DC /* Ionicons.ttf in Resources */,
+				AD2B7469C23511E5C80617AF /* MartinaPlantijn-Light.ttf in Resources */,
 				01A7728FA8E2CCAAA52F204C /* Ionicons-LICENSE.txt in Resources */,
 				01A7728FA8E2CCAAA52F205C /* PrivacyInfo.xcprivacy in Resources */,
 			);
