@@ -37,6 +37,7 @@ struct ReaderView: View {
     @State private var state = ReaderState()
     var body: some View {
         Browser(state: state, url: url)
+            .ignoresSafeArea(.container, edges: .bottom)
             .preference(key: ReaderSchemeKey.self, value: state.surface.scheme)
             .background(state.surface.background.ignoresSafeArea())
             .overlay(alignment: .top) {

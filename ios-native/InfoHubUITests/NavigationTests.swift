@@ -2970,6 +2970,10 @@ final class NavigationTests: XCTestCase {
             XCTAssertTrue(article.waitForExistence(timeout: 15))
             article.tap()
             XCTAssertTrue(app.buttons["reader-share"].waitForExistence(timeout: 5))
+            let webView = app.webViews.firstMatch
+            XCTAssertTrue(webView.waitForExistence(timeout: 5))
+            XCTAssertEqual(webView.frame.maxY, app.frame.maxY, accuracy: 1,
+                           "The webpage must scroll through the bottom safe area")
             // iOS 27 also exposes the top action group as a toolbar. Check our bottom actions, not all toolbar roles.
             XCTAssertFalse(app.buttons["网页后退"].exists, "Webpage actions must stay in the menu, not a bottom toolbar")
             XCTAssertFalse(app.buttons["刷新"].exists)
