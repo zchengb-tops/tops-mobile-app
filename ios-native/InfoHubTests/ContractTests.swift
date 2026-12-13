@@ -924,7 +924,7 @@ final class ContractTests: XCTestCase {
         XCTAssertEqual(store.availableUpdate?["latestVersion"].text, "9999.0")
         XCTAssertEqual(store.update?["isMandatory"].flag, true)
         store.update = nil
-        XCTAssertNotNil(store.availableUpdate, "Dismissing the update sheet must not clear the version badge")
+        XCTAssertNotNil(store.availableUpdate, "Dismissing the update dialog must not clear the version badge")
         XCTAssertThrowsError(try store.applyUpdateInfo(.object([:]), silent: true))
         XCTAssertNotNil(store.availableUpdate, "Invalid metadata must not hide a known update")
         try store.applyUpdateInfo(.object(["latestVersion": .string(current), "latestVersionCode": .number(build + 1)]), silent: true)

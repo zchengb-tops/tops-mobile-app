@@ -36,6 +36,7 @@
 		C901BADEAD95D6C655270572 /* NavigationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C9136061BE2C591CF24598A6 /* NavigationTests.swift */; };
 		D5B0CCA683602A1028DFA372 /* SubscriptionsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = FAB025B852E386AFBEF3FD0E /* SubscriptionsView.swift */; };
 		E74FD57769232BE2E493EBDC /* InfoHubApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = A7E28994E095925F6E4939D9 /* InfoHubApp.swift */; };
+		9100A0000000000000000050 /* UpdateDialog.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9100A0000000000000000051 /* UpdateDialog.swift */; };
 		F6DAF0B11FE1C6C1F07498C3 /* ContractTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 65557DC7A59D4C1B08713C4E /* ContractTests.swift */; };
 /* End PBXBuildFile section */
 
@@ -81,6 +82,7 @@
 		89E292790ED5F51195127315 /* SettingsView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SettingsView.swift; sourceTree = "<group>"; };
 		8FC7159FCCE998CFFE0EDEBD /* Foundation.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Foundation.framework; path = Platforms/iPhoneOS.platform/Developer/SDKs/iPhoneOS26.0.sdk/System/Library/Frameworks/Foundation.framework; sourceTree = DEVELOPER_DIR; };
 		A7E28994E095925F6E4939D9 /* InfoHubApp.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = InfoHubApp.swift; sourceTree = "<group>"; };
+		9100A0000000000000000051 /* UpdateDialog.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = UpdateDialog.swift; sourceTree = "<group>"; };
 		BC2024EF587EDB4B08814A22 /* ReaderView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ReaderView.swift; sourceTree = "<group>"; };
 		C9136061BE2C591CF24598A6 /* NavigationTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = NavigationTests.swift; sourceTree = "<group>"; };
 		D4FD5CB6CCCD2EA9F6AAD99F /* privacy.txt */ = {isa = PBXFileReference; includeInIndex = 1; path = privacy.txt; sourceTree = "<group>"; };
@@ -141,6 +143,7 @@
 				DA7A6AD22EF442C8A8A2D8A2 /* Polymarket.swift */,
 				DA7A6AD32EF442C8A8A2D8A2 /* PolymarketView.swift */,
 				A7E28994E095925F6E4939D9 /* InfoHubApp.swift */,
+				9100A0000000000000000051 /* UpdateDialog.swift */,
 				6EFF36471727628525964426 /* Models.swift */,
 				4B0ED6A33E8A712209C57CAB /* PodcastPlayer.swift */,
 				BC2024EF587EDB4B08814A22 /* ReaderView.swift */,
@@ -342,6 +345,7 @@
 				DA7A6AD22EF442C8A8A2D8A1 /* Polymarket.swift in Sources */,
 				DA7A6AD32EF442C8A8A2D8A1 /* PolymarketView.swift in Sources */,
 				E74FD57769232BE2E493EBDC /* InfoHubApp.swift in Sources */,
+				9100A0000000000000000050 /* UpdateDialog.swift in Sources */,
 				44A660D9CCB01D296FC0E3A9 /* Models.swift in Sources */,
 				67CD539C779D680DDE3D0257 /* PodcastPlayer.swift in Sources */,
 				94AE4D9D7CBB95DBD34EB131 /* ReaderView.swift in Sources */,

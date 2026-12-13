@@ -376,9 +376,10 @@ enum FeedDensity: String, CaseIterable, Identifiable {
         do {
             #if DEBUG
             // Explicit UI-test metadata only; never changes the server or opens an update link.
-            if ProcessInfo.processInfo.environment["INFOHUB_UI_TEST_UPDATE"] == "available" {
+            if let mode = ProcessInfo.processInfo.environment["INFOHUB_UI_TEST_UPDATE"],
+               mode == "available" || mode == "required" {
                 try applyUpdateInfo(.object(["latestVersion": .string("9999.0"), "latestVersionCode": .number(9999),
-                                            "isMandatory": .bool(false), "updateMessage": .string("版本更新测试"),
+                                            "isMandatory": .bool(mode == "required"), "updateMessage": .string("版本更新测试"),
                                             "updateUrl": .string("https://infohub.net.cn/")]), silent: silent)
                 return
             }

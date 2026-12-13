@@ -1256,13 +1256,27 @@ final class NavigationTests: XCTestCase {
             assertAboveFooter(version, in: app, name: "My-version-badge-\(appearance)")
             version.tap()
             XCTAssertTrue(later.waitForExistence(timeout: 5))
-            XCTAssertTrue(app.staticTexts["新版本 9999.0"].exists)
-            XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "前往更新")).firstMatch.exists)
+            XCTAssertTrue(app.staticTexts["🎉 InfoHub v9999.0 已发布"].exists)
+            XCTAssertTrue(app.staticTexts["版本更新测试"].exists)
+            XCTAssertTrue(app.descendants(matching: .any)["前往 App Store"].firstMatch.isHittable)
+            capture(app, "Update-dialog-\(appearance)")
             later.tap()
             XCTAssertTrue(later.waitForNonExistence(timeout: 5))
             XCTAssertTrue(version.label.contains("新版本"))
             app.terminate()
         }
+    }
+    func testRequiredUpdateOnlyOffersAppStore() {
+        let app = XCUIApplication()
+        app.launchEnvironment["INFOHUB_UI_TEST_UPDATE"] = "required"
+        app.launchEnvironment["INFOHUB_UI_TEST_RSS"] = "success"
+        app.launchEnvironment["INFOHUB_TEST_FAKE_CREDENTIALS"] = "1"
+        app.launch()
+        XCTAssertTrue(app.staticTexts["请更新至 InfoHub v9999.0"].waitForExistence(timeout: 15))
+        XCTAssertFalse(app.buttons["稍后"].exists)
+        XCTAssertTrue(app.descendants(matching: .any)["前往 App Store"].firstMatch.isHittable)
+        XCTAssertFalse(app.buttons["nav-2"].isHittable)
+        capture(app, "Update-dialog-required")
     }
     func testLegalReadingLayoutAndCompleteDocument() {
         let app = XCUIApplication()
