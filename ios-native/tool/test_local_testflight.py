@@ -93,7 +93,7 @@ class LocalTestFlightTests(unittest.TestCase):
         self.bin = self.directory / "bin"
         self.main_repo.mkdir()
         self.bin.mkdir()
-        self.env = dict(os.environ, PATH=f"{self.bin}:{os.environ['PATH']}")
+        self.env = dict(os.environ, HOME=str(self.directory), PATH=f"{self.bin}:{os.environ['PATH']}")
         self.env["FAKE_XCODE_RECORD"] = str(self.directory / "xcode.jsonl")
         self.command("git", "init", "--bare", str(self.remote), cwd=self.directory)
         self.command("git", "init", "-b", "main", cwd=self.main_repo)
@@ -161,6 +161,16 @@ else:
 import json, os, pathlib, plistlib, sys, time
 args = sys.argv[1:]
 record = pathlib.Path(os.environ["FAKE_XCODE_RECORD"])
+if "-authenticationKeyPath" in args:
+    assert "-exportArchive" in args
+    key = pathlib.Path(args[args.index("-authenticationKeyPath") + 1])
+    assert key == pathlib.Path.home().resolve() / "release/AuthKey_ABCDEF1234.p8"
+    assert args[args.index("-authenticationKeyID") + 1] == "ABCDEF1234"
+    assert args[args.index("-authenticationKeyIssuerID") + 1] == "01234567-1234-1234-1234-0123456789ab"
+    print(" ".join(args[args.index("-authenticationKeyPath"):]))
+elif "-exportArchive" in args and os.environ.get("FAKE_REQUIRE_KEY"):
+    print("error: exportArchive Failed to Use Accounts", file=sys.stderr)
+    sys.exit(70)
 if "test" in args:
     source = pathlib.Path(args[args.index("-project") + 1]).parent
     event = {"action": "test", "snapshot": (source / "snapshot.txt").read_text()}
@@ -216,6 +226,60 @@ print("Fake xcodebuild completed")
 
     def push(self):
         return self.command("git", "push", "origin", "HEAD:refs/heads/ios", cwd=self.repo, check=False)
+
+    def configure_key(self, team=release.TEAM_ID):
+        directory = self.directory / "release"
+        directory.mkdir()
+        metadata = directory / "certificate-metadata.json"
+        metadata.write_text(json.dumps({
+            "team_id": team, "key_id": "ABCDEF1234", "issuer_id": "01234567-1234-1234-1234-0123456789ab",
+        }))
+        key = directory / "AuthKey_ABCDEF1234.p8"
+        key.write_text("test fixture")
+        key.chmod(0o600)
+        config = self.directory / ".config/infohub/testflight.json"
+        config.parent.mkdir(parents=True)
+        config.symlink_to(metadata)
+        self.env["FAKE_REQUIRE_KEY"] = "1"
+        return key
+
+    def test_local_key_works_without_an_xcode_upload_account(self):
+        self.configure_key()
+        self.assertEqual(self.push().returncode, 0)
+        log = self.wait_for_log("Upload completed")
+        self.assertIn("App Store Connect API key", log)
+        self.assertNotIn("ABCDEF1234", log)
+        self.assertNotIn("01234567-1234", log)
+        self.assertEqual([e["action"] for e in self.events()], ["test", "archive", "export"])
+        self.assertEqual(self.events()[-1]["options"]["destination"], "upload")
+
+    def test_wrong_team_stops_before_build(self):
+        self.configure_key(team="other")
+        self.assertEqual(self.push().returncode, 0)
+        self.wait_for_log("another team")
+        self.assertEqual(self.events(), [])
+
+    def test_missing_or_exposed_key_never_falls_back_to_xcode(self):
+        key = self.configure_key()
+        with patch.dict(os.environ, {"HOME": str(self.directory)}):
+            key.chmod(0o644)
+            with self.assertRaisesRegex(RuntimeError, "owner-only"):
+                release.export_authentication()
+            key.unlink()
+            with self.assertRaisesRegex(RuntimeError, "owner-only"):
+                release.export_authentication()
+            (key.parent / "certificate-metadata.json").unlink()
+            with self.assertRaisesRegex(RuntimeError, "metadata"):
+                release.export_authentication()
+
+    def test_failed_key_export_redacts_command_and_does_not_retry(self):
+        self.configure_key()
+        self.env["FAKE_EXPORT_FAIL"] = "1"
+        self.assertEqual(self.push().returncode, 0)
+        log = self.wait_for_log("Local TestFlight failed:")
+        self.assertNotIn("ABCDEF1234", log)
+        self.assertNotIn("01234567-1234", log)
+        self.assertEqual([e["action"] for e in self.events()], ["test", "archive", "export"])
 
     def test_successful_push_releases_the_committed_snapshot_once(self):
         (self.repo / "ios-native/snapshot.txt").write_text("uncommitted\n")
@@ -308,6 +372,7 @@ print("Fake xcodebuild completed")
         self.assertEqual([event["action"] for event in self.events()], ["test", "archive", "export"])
 
     def test_verify_exports_without_uploading(self):
+        self.configure_key()
         script = self.repo / "ios-native/tool/local_testflight.py"
         result = self.command("python3", str(script), "verify", cwd=self.repo)
         self.assertIn("nothing was uploaded", result.stdout)

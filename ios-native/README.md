@@ -128,7 +128,18 @@ Do not run releases from multiple machines at the same time:
 python3 ios-native/tool/local_testflight.py seed-build-number <latest-number>
 ```
 
-Keep Xcode signed in to the team and the Mac online. The background worker
+Keep the Mac online and Xcode signed in for automatic archive signing.
+For local export and upload, this Mac uses the InfoHub team API key. The hook
+reads `~/.config/infohub/testflight.json`, a symlink to the existing private
+release metadata containing `team_id`, `key_id` and `issuer_id`. The matching
+owner-only `AuthKey_<key_id>.p8` stays beside the original metadata, outside
+the checkout. Only the local Xcode export process receives the key path and IDs.
+An invalid configuration stops the job. Macs without this configuration use
+the Xcode account for export, which requires App Store Connect team access
+even if local signing succeeds. Use `verify` to test signing and local export
+without sending a build to TestFlight.
+
+The background worker
 checks the current user's console session before testing, archiving, and
 exporting. If the Mac is locked or another user is active, the worker waits
 up to 24 hours, checking every 10 seconds. The Git push can finish immediately.

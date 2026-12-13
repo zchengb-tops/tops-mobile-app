@@ -37,6 +37,31 @@ def clean_environment():
     return {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
 
 
+def export_authentication():
+    # A per-Mac link selects the InfoHub release key. Never search other teams' keys.
+    config = Path.home() / ".config/infohub/testflight.json"
+    if not os.path.lexists(config):
+        return []
+    try:
+        metadata = config.resolve(strict=True)
+        account = json.loads(metadata.read_text())
+        if account["team_id"] != TEAM_ID:
+            raise RuntimeError("The configured App Store Connect key belongs to another team")
+        key_id = account["key_id"]
+        issuer = account["issuer_id"]
+        if not re.fullmatch(r"[A-Z0-9]{10}", key_id) or not re.fullmatch(
+            r"[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}", issuer
+        ):
+            raise ValueError
+        key = metadata.parent / f"AuthKey_{key_id}.p8"
+        if not key.is_file() or not os.access(key, os.R_OK) or key.stat().st_mode & 0o077:
+            raise RuntimeError("InfoHub requires a readable, owner-only App Store Connect key file")
+    except (OSError, ValueError, TypeError, KeyError) as error:
+        raise RuntimeError("Check the InfoHub TestFlight metadata and its key and issuer IDs") from error
+    return ["-authenticationKeyPath", str(key), "-authenticationKeyID", key_id,
+            "-authenticationKeyIssuerID", issuer]
+
+
 def git(*args, check=True):
     return subprocess.run(
         ["git", "-C", str(ROOT), *args],
@@ -190,11 +215,13 @@ def wait_for_unlock():
             return True
 
 
-def stream_xcode_output(output):
+def stream_xcode_output(output, private_values=()):
     account_error = False
     keychain_error = False
     upload_started = False
     for line in output:
+        for value in private_values:
+            line = line.replace(value, "[redacted]")
         if "error: exportArchive Failed to Use Accounts" in line:
             account_error = True
         if re.search(r"missing Xcode-Username|errSecInteractionNotAllowed|keychain is locked|(?<!\w)-25308\b", line, re.I):
@@ -207,25 +234,29 @@ def stream_xcode_output(output):
     return account_error, keychain_error, upload_started
 
 
-def run_xcode_once(command):
+def run_xcode_once(command, auth):
+    # Keep authentication arguments out of command logs and failure messages.
     print("$ " + " ".join(str(part) for part in command), flush=True)
     # Keep the log live and drain the pipe while the main thread enforces the timeout.
     with subprocess.Popen(
-        command, cwd=ROOT, env=clean_environment(), stdout=subprocess.PIPE,
+        [*command, *auth], cwd=ROOT, env=clean_environment(), stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT, text=True, errors="replace",
     ) as process, ThreadPoolExecutor(max_workers=1) as reader:
-        diagnostics = reader.submit(stream_xcode_output, process.stdout)
+        diagnostics = reader.submit(stream_xcode_output, process.stdout, auth[1::2])
         try:
             code = process.wait(timeout=2700)
+        except subprocess.TimeoutExpired as error:
+            process.kill()
+            raise subprocess.TimeoutExpired(command, error.timeout) from None
         except BaseException:
             process.kill()
             raise
         return code, diagnostics.result()
 
 
-def run_command(command):
+def run_command(command, *, auth=()):
     for attempt in range(2):
-        code, (account_error, keychain_error, upload_started) = run_xcode_once(command)
+        code, (account_error, keychain_error, upload_started) = run_xcode_once(command, auth)
         if code == 0:
             return
         # Export can reach Apple before xcodebuild exits. Only the initial
@@ -236,7 +267,10 @@ def run_command(command):
             print("Retrying the interrupted Xcode step once.", flush=True)
             continue
         if failed_before_upload:
-            print("Xcode could not select an App Store Connect account. Check team access in Xcode.", flush=True)
+            if auth:
+                print("Upload did not start. Check the InfoHub API key and its team access.", flush=True)
+            else:
+                print("Upload did not start. Xcode could not select a team account. Check Xcode or configure the InfoHub API key.", flush=True)
         raise subprocess.CalledProcessError(code, command)
 
 
@@ -344,6 +378,8 @@ def release(commit, export_only=False):
             print("This commit was already uploaded; skipping.", flush=True)
             return
         wait_for_unlock()
+        auth = export_authentication()
+        print("Export authentication: " + ("App Store Connect API key" if auth else "Xcode account"), flush=True)
         with tempfile.TemporaryDirectory(prefix="run-", dir=STATE) as temp:
             directory = Path(temp)
             source = directory / "source"
@@ -388,7 +424,7 @@ def release(commit, export_only=False):
                 "xcodebuild", "-exportArchive", "-archivePath", str(archive),
                 "-exportOptionsPlist", str(options), "-exportPath", str(directory / "export"),
                 "-allowProvisioningUpdates",
-            ])
+            ], auth=auth)
         if export_only:
             print("Local signed export passed; nothing was uploaded.", flush=True)
         else:
