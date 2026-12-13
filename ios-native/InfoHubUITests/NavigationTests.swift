@@ -2,7 +2,7 @@ import XCTest
 import UIKit
 
 final class NavigationTests: XCTestCase {
-    func testLoginPromptIconActionsRemainAccessible() {
+    func testSignedOutSyncShowsSystemAlertBeforeEmailLogin() {
         let app = XCUIApplication()
         app.launchEnvironment["INFOHUB_UI_TEST_RSS"] = "success"
         app.launchEnvironment["INFOHUB_UI_TEST_LOGIN"] = "success"
@@ -11,36 +11,33 @@ final class NavigationTests: XCTestCase {
         app.launch()
         app.buttons["nav-2"].tap()
         app.buttons["settings-sync"].tap()
-        let close = app.buttons["sync-login-close"]
-        let login = app.buttons["sync-login-continue"]
-        waitUntilHittable(close)
+        let prompt = app.alerts["同步订阅"]
+        XCTAssertTrue(prompt.waitForExistence(timeout: 5))
+        XCTAssertTrue(prompt.staticTexts["同步订阅"].exists)
+        XCTAssertTrue(prompt.staticTexts["登录后可同步订阅与总览"].exists)
+        let cancel = prompt.buttons["取消"]
+        let login = prompt.buttons["前往登录"]
+        waitUntilHittable(cancel)
         waitUntilHittable(login)
-        // The top close control and bottom email button span the card, with unequal insets.
-        let controls = close.frame.union(login.frame)
-        XCTAssertEqual(login.frame.midX, app.frame.midX, accuracy: 2)
-        XCTAssertEqual(controls.midY, app.frame.midY, accuracy: 10)
-        let discovery = app.buttons["nav-0"]
-        XCTAssertFalse(discovery.exists && discovery.isHittable)
-        XCTAssertFalse(app.textFields["login-email"].exists)
-        XCTAssertEqual(close.label, "取消")
-        XCTAssertEqual(login.label, "使用邮箱登录")
-        XCTAssertGreaterThanOrEqual(close.frame.height, 44)
+        XCTAssertTrue(prompt.frame.contains(CGPoint(x: app.frame.midX, y: app.frame.midY)))
         XCTAssertGreaterThanOrEqual(login.frame.height, 44)
-        XCTAssertFalse(close.frame.intersects(login.frame))
-        capture(app, "Login-prompt-icon-actions")
-        close.tap()
-        XCTAssertTrue(login.waitForNonExistence(timeout: 5))
+        XCTAssertGreaterThanOrEqual(cancel.frame.height, 44)
+        XCTAssertEqual(cancel.frame.midY, login.frame.midY, accuracy: 1)
+        XCTAssertFalse(app.textFields["login-email"].exists)
+        capture(app, "Sync-login-prompt")
+        cancel.tap()
+        XCTAssertTrue(prompt.waitForNonExistence(timeout: 5))
         XCTAssertFalse(app.textFields["login-email"].exists)
         waitUntilHittable(app.buttons["settings-sync"])
         app.buttons["settings-sync"].tap()
         waitUntilHittable(login)
         login.tap()
         waitUntilHittable(app.textFields["login-email"])
-        XCTAssertFalse(login.exists)
-        capture(app, "Login-icon-action")
+        XCTAssertFalse(prompt.exists)
+        capture(app, "Sync-email-login")
         app.buttons["login-close"].tap()
         waitUntilHittable(app.buttons["settings-sync"])
-        XCTAssertFalse(login.exists)
+        XCTAssertFalse(prompt.exists)
     }
 
     func testEditProfileNameAndRestore() {
@@ -386,14 +383,33 @@ final class NavigationTests: XCTestCase {
         waitUntilHittable(accountEntry)
         XCTAssertFalse(app.buttons["account-sign-out"].exists)
         app.buttons["settings-sync"].tap()
+        let closeSync = app.buttons["sync-close"]
+        waitUntilHittable(closeSync)
+        XCTAssertGreaterThan(closeSync.frame.midX, app.frame.midX)
+        XCTAssertFalse(app.staticTexts["上次同步"].exists)
+        waitUntilHittable(app.buttons["sync-restore"])
+        XCTAssertTrue(app.buttons["sync-upload"].isHittable)
+        XCTAssertTrue(app.switches["sync-auto-upload"].firstMatch.isHittable)
+        capture(app, "My-sync-sheet-light")
+        let uploadPrompt = app.alerts["用本机订阅替换云端订阅？"]
+        let uploaded = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "已上传 · ")).firstMatch
+        app.buttons["sync-upload"].tap()
+        XCTAssertTrue(uploadPrompt.buttons["上传"].waitForExistence(timeout: 5))
+        capture(app, "Upload-confirmation")
+        uploadPrompt.buttons["取消"].tap()
+        XCTAssertTrue(uploadPrompt.waitForNonExistence(timeout: 5))
+        XCTAssertFalse(uploaded.exists)
         waitUntilHittable(app.buttons["sync-restore"])
         app.buttons["sync-restore"].tap()
-        XCTAssertTrue(app.buttons["恢复订阅"].waitForExistence(timeout: 5))
-        capture(app, "Restore-confirmation-icon-actions")
-        if app.buttons["取消"].exists { app.buttons["取消"].tap() }
-        else { app.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.65)).tap() }
-        XCTAssertFalse(app.buttons["恢复订阅"].exists)
-        app.navigationBars["订阅同步"].buttons.firstMatch.tap()
+        let confirmation = app.alerts["用云端订阅替换本机订阅？"]
+        XCTAssertTrue(confirmation.buttons["恢复"].waitForExistence(timeout: 5))
+        capture(app, "Restore-confirmation")
+        confirmation.buttons["取消"].tap()
+        XCTAssertTrue(confirmation.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["尚未同步"].exists)
+        waitUntilHittable(closeSync)
+        closeSync.tap()
+        XCTAssertTrue(closeSync.waitForNonExistence(timeout: 5))
         waitUntilHittable(accountEntry)
         app.terminate()
         app.launchArguments = ["-native.appearance", "dark", "-native.selectedChannel", "sina", "-native.syncEnabled", "NO"]
@@ -403,6 +419,24 @@ final class NavigationTests: XCTestCase {
         capture(app, "My-generated-illustrations-dark")
         waitUntilHittable(accountEntry)
         XCTAssertFalse(app.buttons["account-sign-out"].exists)
+        app.buttons["settings-sync"].tap()
+        waitUntilHittable(closeSync)
+        capture(app, "My-sync-sheet-dark")
+        app.buttons["sync-upload"].tap()
+        waitUntilHittable(uploadPrompt.buttons["上传"])
+        XCTAssertFalse(uploaded.exists)
+        uploadPrompt.buttons["上传"].tap()
+        XCTAssertTrue(uploaded.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.alerts.firstMatch.exists)
+        waitUntilHittable(app.buttons["sync-restore"])
+        app.buttons["sync-restore"].tap()
+        confirmation.buttons["恢复"].tap()
+        XCTAssertTrue(app.staticTexts["云端还没有订阅配置，请先上传"].waitForExistence(timeout: 5))
+        XCTAssertFalse(uploaded.exists)
+        XCTAssertFalse(app.alerts.firstMatch.exists)
+        waitUntilHittable(closeSync)
+        closeSync.tap()
+        waitUntilHittable(accountEntry)
         accountEntry.tap()
         XCTAssertTrue(app.textFields["profile-name"].waitForExistence(timeout: 5))
         capture(app, "Account-editor-dark")
@@ -1083,15 +1117,21 @@ final class NavigationTests: XCTestCase {
         let settings = app.scrollViews["settings-scroll"]
         let picker = app.buttons["reading-size-picker"]
         waitUntilHittable(picker)
-        // Measure text itself. Row spacing also changes in Small.
         let sync = app.buttons["settings-sync"]
+        let rows = [app.buttons["appearance-picker"], picker, sync]
         let labels = [settings.staticTexts["我的"], settings.staticTexts["使用邮箱登录"],
                       sync.staticTexts["订阅同步"], sync.staticTexts["未登录"]]
         let standardHeights = labels.map { $0.frame.height }
         for (size, label, scale) in [("small", "小", 0.9), ("large", "大", 1.2), ("standard", "标准", 1.0)] {
             selectPreference(app, picker, label)
             capture(app, "My-reading-\(size)")
-            XCTAssertGreaterThanOrEqual(picker.frame.height, 44)
+            let frames = rows.map { $0.frame }
+            for frame in frames {
+                XCTAssertEqual(frame.height, 56, accuracy: 1, "Settings row height at \(size)")
+            }
+            for (previous, next) in zip(frames, frames.dropFirst()) {
+                XCTAssertEqual(next.minY - previous.maxY, 4, accuracy: 1, "Settings gap at \(size)")
+            }
             for (text, height) in zip(labels, standardHeights) {
                 XCTAssertEqual(text.frame.height, height * CGFloat(scale), accuracy: 1, "\(text.label) at \(size)")
             }
@@ -1112,7 +1152,7 @@ final class NavigationTests: XCTestCase {
             }
             XCTAssertFalse(app.staticTexts["为好奇心，留一个位置。"].exists)
             XCTAssertFalse(app.staticTexts["让资讯，以你喜欢的节奏展开。"].exists)
-            XCTAssertFalse(app.buttons["sync-upload"].exists, "Sync operations belong on the secondary page")
+            XCTAssertFalse(app.buttons["sync-upload"].exists, "Sync operations belong in the sync sheet")
             XCTAssertFalse(app.buttons["settings-about"].exists, "About items are directly on My, not behind another page")
             XCTAssertFalse(app.buttons["density-picker"].exists)
             assertReadingControls(app, appearance: appearance)
@@ -1126,28 +1166,29 @@ final class NavigationTests: XCTestCase {
             selectPreference(app, theme, appearance == "light" ? "浅色" : "深色")
             selectPreference(app, size, "小", captureAs: "My-sizes-\(appearance)")
             waitUntilHittable(sync)
-            XCTAssertLessThan(sync.frame.height, regularHeight)
+            XCTAssertEqual(sync.frame.height, regularHeight, accuracy: 1)
             XCTAssertGreaterThanOrEqual(sync.frame.height, 44)
             capture(app, "My-small-\(appearance)")
             selectPreference(app, size, "标准")
             waitUntilHittable(sync)
             XCTAssertEqual(sync.frame.height, regularHeight, accuracy: 1)
             sync.tap()
-            let prompt = app.buttons["sync-login-continue"]
-            waitUntilHittable(prompt)
-            XCTAssertFalse(app.scrollViews["sync-scroll"].exists, "Logged-out users must not enter disabled sync settings")
+            let prompt = app.alerts["同步订阅"]
+            XCTAssertTrue(prompt.waitForExistence(timeout: 5))
+            XCTAssertFalse(app.buttons["sync-close"].exists, "Logged-out users must not enter disabled sync settings")
             XCTAssertFalse(app.textFields["login-email"].exists, "Ask before opening login")
             capture(app, "My-sync-login-confirm-\(appearance)")
-            app.buttons["sync-login-close"].tap()
+            prompt.buttons["取消"].tap()
             XCTAssertTrue(prompt.waitForNonExistence(timeout: 5))
             XCTAssertTrue(app.scrollViews["settings-scroll"].exists)
             XCTAssertFalse(app.textFields["login-email"].exists)
             app.buttons["settings-sync"].tap()
-            XCTAssertTrue(prompt.waitForExistence(timeout: 5))
-            prompt.tap()
+            let login = prompt.buttons["前往登录"]
+            waitUntilHittable(login)
+            login.tap()
             let email = app.textFields["login-email"]
             waitUntilHittable(email)
-            XCTAssertFalse(app.scrollViews["sync-scroll"].exists)
+            XCTAssertFalse(app.buttons["sync-close"].exists)
             capture(app, "My-sync-login-sheet-\(appearance)")
             app.buttons["login-close"].tap()
             XCTAssertTrue(email.waitForNonExistence(timeout: 5))

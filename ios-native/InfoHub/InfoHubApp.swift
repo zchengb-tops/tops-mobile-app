@@ -40,7 +40,6 @@ struct RootView: View {
     @State private var discoveryPath: [NewsItem] = []
     @State private var readerScheme: ColorScheme?
     @State private var playerPresented = false
-    @State private var loginDestination: LoginDestination?
     @State private var lastActive = Date.now
     @State private var footerHeight: CGFloat = 0
     private var footerVisible: Bool { selectedTab != 0 || discoveryPath.isEmpty }
@@ -52,7 +51,7 @@ struct RootView: View {
             }.tabItem { Text("发现") }.tag(0)
             NavigationStack { SubscriptionsView().toolbar(.hidden, for: .tabBar) }.tabItem { Text("订阅") }.tag(1)
             NavigationStack {
-                SettingsView { loginDestination = $0 }.toolbar(.hidden, for: .tabBar)
+                SettingsView().toolbar(.hidden, for: .tabBar)
             }.tabItem { Text("我的") }.tag(2)
         }
         .toolbar(.hidden, for: .tabBar)
@@ -114,7 +113,6 @@ struct RootView: View {
         GeometryReader { geometry in
             // Keep the footer outside TabView's changing page hosts.
             tabs
-                .accessibilityHidden(loginDestination == .syncPrompt)
                 // Keep offscreen feeds' scroll position stable while the Web reader hides the footer.
                 .environment(\.appFooterHeight, footerHeight)
                 .overlay(alignment: .bottom) {
@@ -125,7 +123,6 @@ struct RootView: View {
                             }
                             navigationBar
                         }
-                        .accessibilityHidden(loginDestination == .syncPrompt)
                         .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
                         .frame(maxWidth: 520)
                         // The page extends underneath glass and the home indicator, with no opaque shelf.
@@ -145,21 +142,6 @@ struct RootView: View {
         // The status bar follows the window appearance, even when the toolbar has its own scheme.
         .onPreferenceChange(ReaderSchemeKey.self) { readerScheme = $0 }
         .preferredColorScheme(footerVisible ? store.colorScheme : readerScheme ?? store.colorScheme)
-        .allowsHitTesting(loginDestination != .syncPrompt)
-        .overlay {
-            // Cover the floating player and tab bar as well as the settings page.
-            ZStack {
-                if loginDestination == .syncPrompt {
-                    SyncLoginPrompt(onCancel: { loginDestination = nil }, onLogin: { loginDestination = .email })
-                        .transition(.opacity)
-                }
-            }
-            .ignoresSafeArea()
-            .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: loginDestination == .syncPrompt)
-        }
-        .sheet(isPresented: Binding(get: { loginDestination == .email }, set: { if !$0 { loginDestination = nil } })) {
-            LoginView()
-        }
         .sheet(isPresented: $playerPresented) { PlayerView() }
         .sheet(isPresented: Binding(get: { store.update != nil }, set: { if !$0 { store.update = nil } })) {
             VStack(spacing: 24) {

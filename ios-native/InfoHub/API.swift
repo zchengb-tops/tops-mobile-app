@@ -80,6 +80,9 @@ struct API {
         // Explicit subscription UI fixtures intercept every request, including writes and cloud sync.
         if let scenario = ProcessInfo.processInfo.environment["INFOHUB_UI_TEST_RSS"],
            ["success", "subscribe-error", "load-error", "empty", "feed"].contains(scenario) {
+            if path == "user/news-channel-config", ProcessInfo.processInfo.environment["INFOHUB_UI_TEST_LOGIN_STATE"] == "1" {
+                return body == nil ? .object(["content": .string("")]) : .object(["newVersion": .string("fixture-upload")])
+            }
             return try await RSSUITestAPI.shared.request(path, scenario: scenario)
         }
         #endif

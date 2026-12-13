@@ -224,8 +224,11 @@ enum FeedDensity: String, CaseIterable, Identifiable {
         if syncEnabled && loggedIn {
             syncTask?.cancel()
             syncTask = Task {
-                do { try await Task.sleep(for: .seconds(1)) } catch { return }
-                await sync(download: false, automatic: true)
+                do {
+                    try await Task.sleep(for: .seconds(1))
+                    try await sync(download: false, automatic: true)
+                } catch is CancellationError { return }
+                catch { self.error = error.localizedDescription }
             }
         }
     }
@@ -328,8 +331,8 @@ enum FeedDensity: String, CaseIterable, Identifiable {
         UserDefaults.standard.set(address, forKey: "native.email")
         userInfo = info
     }
-    func sync(download: Bool, automatic: Bool = false) async {
-        guard let token = Credential.shared.token else { error = "请先登录"; return }
+    func sync(download: Bool, automatic: Bool = false) async throws {
+        guard let token = Credential.shared.token else { throw APIError.message("请先登录") }
         do {
             if automatic {
                 let remote = try await api.request("user/news-channel-config/version", requiredToken: token)["version"].text
@@ -361,11 +364,9 @@ enum FeedDensity: String, CaseIterable, Identifiable {
             try requireCurrentSession(token)
             lastSync = Date.now.formatted(date: .abbreviated, time: .shortened)
             UserDefaults.standard.set(lastSync, forKey: "native.lastSync")
-            if !automatic { message = "订阅配置已同步" }
-        } catch is CancellationError { return }
-        catch {
-            if let current = Credential.shared.token, current != token { return }
-            self.error = error.localizedDescription
+        } catch {
+            if let current = Credential.shared.token, current != token { throw CancellationError() }
+            throw error
         }
     }
     private func requireCurrentSession(_ token: String) throws {

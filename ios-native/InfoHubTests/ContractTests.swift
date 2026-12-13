@@ -162,11 +162,14 @@ final class ContractTests: XCTestCase {
         try await store.signIn(email: "a@example.invalid", code: "123456")
         let restoring = expectation(description: "Old restore started")
         AuthFixtureProtocol.onRestore = { restoring.fulfill() }
-        let restore = Task { await store.sync(download: true) }
+        let restore = Task { try await store.sync(download: true) }
         await fulfillment(of: [restoring], timeout: 2)
         AuthFixtureProtocol.signInToken = "fixture-b"
         try await store.signIn(email: "b@example.invalid", code: "123456")
-        await restore.value
+        do {
+            try await restore.value
+            XCTFail("An old account's restore must not report success")
+        } catch is CancellationError {}
         XCTAssertEqual(store.channels.map(\.id), ["local"], "The prior account's delayed restore must not replace local data")
         store.signOut()
         XCTAssertFalse(store.loggedIn)

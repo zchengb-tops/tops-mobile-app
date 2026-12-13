@@ -3,15 +3,12 @@ import PhotosUI
 import ImageIO
 import UniformTypeIdentifiers
 
-enum LoginDestination {
-    case syncPrompt, email
-}
-
 struct SettingsView: View {
     @Environment(AppStore.self) private var store
     @Environment(\.dynamicTypeSize) private var typeSize
     @ScaledMetric(relativeTo: .body) private var avatarSize: CGFloat = 44
-    let presentLogin: (LoginDestination) -> Void
+    @State private var syncLoginPromptPresented = false
+    @State private var loginPresented = false
     @State private var syncPresented = false
     @State private var editProfile = false
 
@@ -25,7 +22,7 @@ struct SettingsView: View {
                     Image("InfoHubLogo").resizable().scaledToFit().frame(width: 32, height: 32).accessibilityHidden(true)
                 }
                 account
-                VStack(spacing: store.feedDensity.spacing(4)) {
+                VStack(spacing: 4) {
                     preferenceMenu("外观", icon: .appearance, selection: $store.appearance, options: [
                         ("system", "跟随系统"), ("light", "浅色"), ("dark", "深色")
                     ]).accessibilityIdentifier("appearance-picker")
@@ -33,11 +30,18 @@ struct SettingsView: View {
                         ("small", "小"), ("system", "标准"), ("large", "大")
                     ]).accessibilityIdentifier("reading-size-picker")
                     Button {
-                        if store.loggedIn { syncPresented = true } else { presentLogin(.syncPrompt) }
+                        if store.loggedIn { syncPresented = true } else { syncLoginPromptPresented = true }
                     } label: {
                         settingsRow("订阅同步", icon: .sync,
                                     value: store.loggedIn ? (store.syncEnabled ? "自动同步" : "手动同步") : "未登录")
-                    }.accessibilityIdentifier("settings-sync")
+                    }
+                    .accessibilityIdentifier("settings-sync")
+                    .alert("同步订阅", isPresented: $syncLoginPromptPresented) {
+                        Button("取消", role: .cancel) {}
+                        Button("前往登录") { loginPresented = true }
+                    } message: {
+                        Text("登录后可同步订阅与总览")
+                    }
                     Link(destination: URL(string: "https://jsj.top/f/T4STLU")!) {
                         settingsRow("意见反馈", icon: .feedback, accessory: "arrow.up.right")
                     }.accessibilityIdentifier("settings-feedback")
@@ -65,15 +69,20 @@ struct SettingsView: View {
             .ignoresSafeArea(.container, edges: .bottom)
             .background(Color(uiColor: .systemBackground).ignoresSafeArea())
             .navigationTitle("我的").toolbar(.hidden, for: .navigationBar)
-            .navigationDestination(isPresented: $syncPresented) { SubscriptionSyncView() }
+            .sheet(isPresented: $syncPresented) { SubscriptionSyncView() }
             .onChange(of: store.loggedIn) { _, loggedIn in
-                if !loggedIn { editProfile = false }
+                if !loggedIn {
+                    syncPresented = false
+                    editProfile = false
+                }
             }
+            .sheet(isPresented: $loginPresented) { LoginView().environment(\.appFooterHeight, 0) }
             .sheet(isPresented: $editProfile) {
                 ProfileEditorView(profile: store.userInfo, sessionToken: Credential.shared.token)
                     .environment(\.appFooterHeight, 0)
             }
     }
+
     @ViewBuilder private var account: some View {
         if store.loggedIn {
             Button {
@@ -86,7 +95,7 @@ struct SettingsView: View {
                 }.contentShape(Rectangle())
             }.accessibilityIdentifier("account-details-entry").accessibilityHint("编辑个人资料")
         } else {
-            Button { presentLogin(.email) } label: {
+            Button { loginPresented = true } label: {
                 HStack(spacing: 12) {
                     accountLabel
                     rowIndicator("chevron.right")
@@ -152,74 +161,13 @@ struct SettingsView: View {
             if !typeSize.isAccessibilitySize, let value { Text(value).channelText(13).foregroundStyle(.secondary) }
             if !typeSize.isAccessibilitySize, let badge { actionBadge(badge) }
             if let accessory { rowIndicator(accessory) }
-        }.padding(.vertical, store.feedDensity.spacing(6))
-            .frame(minHeight: store.feedDensity == .compact ? 48 : 56).contentShape(Rectangle())
+        }.padding(.vertical, 6)
+            .frame(minHeight: 56).contentShape(Rectangle())
     }
     private func actionBadge(_ title: String) -> some View {
         Text(title).channelText(11, weight: .semibold).foregroundStyle(.primary)
             .padding(.horizontal, 8).padding(.vertical, 4)
             .background(Color(uiColor: .tertiarySystemFill), in: Capsule())
-    }
-}
-
-struct SyncLoginPrompt: View {
-    let onCancel: () -> Void
-    let onLogin: () -> Void
-
-    var body: some View {
-        ZStack {
-            Color.black.opacity(0.46)
-                .onTapGesture(perform: onCancel)
-                .accessibilityHidden(true)
-            ViewThatFits(in: .vertical) {
-                content.fixedSize(horizontal: false, vertical: true)
-                ScrollView { content }
-            }
-            .frame(maxWidth: 320)
-            .background(Color(uiColor: .secondarySystemGroupedBackground), in: .rect(cornerRadius: 26))
-            .overlay(alignment: .topTrailing) {
-                Button(action: onCancel) {
-                    Image(systemName: "xmark").font(.footnote.weight(.semibold))
-                        .foregroundStyle(.secondary)
-                        .frame(width: 28, height: 28).background(.quaternary, in: Circle())
-                        .frame(width: 44, height: 44).contentShape(Rectangle())
-                }
-                .buttonStyle(.plain).accessibilityLabel("取消").accessibilityIdentifier("sync-login-close")
-                .padding(6)
-            }
-            .accessibilityElement(children: .contain)
-            .accessibilityAddTraits(.isModal)
-            .accessibilityAction(.escape, onCancel)
-            .padding(.horizontal, 24).padding(.vertical, 16)
-        }
-    }
-
-    private var content: some View {
-        VStack(spacing: 0) {
-            ZStack {
-                Circle().fill(.orange).frame(width: 26, height: 26).offset(x: 19, y: -13)
-                Image(systemName: "cloud.fill").font(.system(size: 48))
-                    .foregroundStyle(Color(uiColor: .systemGray5))
-                SettingsIcon.sync.offset(y: 4)
-            }
-            .frame(height: 54).accessibilityHidden(true)
-            Text("同步订阅").font(.title3.weight(.semibold)).accessibilityAddTraits(.isHeader)
-                .padding(.top, 12)
-            Text("登录后即可跨设备同步订阅和总览。")
-                .font(.subheadline).foregroundStyle(.secondary)
-                .multilineTextAlignment(.center).padding(.top, 6)
-            Button(action: onLogin) {
-                Label("使用邮箱登录", systemImage: "envelope")
-                    .font(.body.weight(.semibold))
-                    .foregroundStyle(Color(uiColor: .systemBackground))
-                    .frame(maxWidth: .infinity, minHeight: 48)
-                    .background(Color.primary, in: .rect(cornerRadius: 14))
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain).accessibilityIdentifier("sync-login-continue")
-            .padding(.top, 22)
-        }
-        .padding(20).padding(.top, 6)
     }
 }
 
@@ -393,95 +341,83 @@ func profileAvatarPNG(from input: Data) throws -> Data {
 
 private struct SubscriptionSyncView: View {
     @Environment(AppStore.self) private var store
-    @State private var login = false
+    @Environment(\.dismiss) private var dismiss
+    @State private var confirmUpload = false
     @State private var confirmRestore = false
     @State private var syncing = false
+    @State private var feedback: String?
+
     var body: some View {
         @Bindable var store = store
-        ScrollView {
-            VStack(alignment: .leading, spacing: 28) {
-                if !store.loggedIn {
-                    Button("使用邮箱登录") { login = true }
-                        .font(.body.weight(.semibold)).frame(minHeight: 44)
-                    Text("登录后可上传和恢复订阅。").font(.subheadline).foregroundStyle(.secondary)
-                }
-                SettingsSection("同步设置") {
-                    Toggle(isOn: $store.syncEnabled) { SettingsLabel("自动同步订阅与总览", symbol: "arrow.triangle.2.circlepath") }
-                        .disabled(!store.loggedIn || syncing).frame(minHeight: 52).accessibilityIdentifier("sync-auto-upload")
-                    Divider()
-                    Button { Task { syncing = true; await store.sync(download: false); syncing = false } } label: {
-                        SettingsAction("上传本机订阅到云端", symbol: "icloud.and.arrow.up")
-                    }.disabled(!store.loggedIn || syncing).accessibilityIdentifier("sync-upload")
-                    Divider()
+        NavigationStack {
+            Form {
+                Section {
+                    Toggle(isOn: $store.syncEnabled) {
+                        Label("自动同步", systemImage: "arrow.triangle.2.circlepath")
+                    }
+                    .accessibilityLabel("自动同步订阅与总览")
+                    .accessibilityIdentifier("sync-auto-upload")
+                    Button { confirmUpload = true } label: {
+                        Label("上传到云端", systemImage: "icloud.and.arrow.up")
+                    }
+                    .accessibilityIdentifier("sync-upload")
+                    .alert("用本机订阅替换云端订阅？", isPresented: $confirmUpload) {
+                        Button("取消", role: .cancel) {}
+                        Button("上传", role: .destructive) { sync(download: false) }
+                    }
                     Button { confirmRestore = true } label: {
-                        SettingsAction("从云端恢复订阅", symbol: "icloud.and.arrow.down")
-                    }.disabled(!store.loggedIn || syncing).accessibilityIdentifier("sync-restore")
-                    if syncing { ProgressView("正在同步").padding(.vertical, 12) }
+                        Label("从云端恢复", systemImage: "icloud.and.arrow.down")
+                    }
+                    .accessibilityIdentifier("sync-restore")
+                    .alert("用云端订阅替换本机订阅？", isPresented: $confirmRestore) {
+                        Button("取消", role: .cancel) {}
+                        Button("恢复", role: .destructive) { sync(download: true) }
+                    }
+                } footer: {
+                    if syncing {
+                        ProgressView("正在同步")
+                    } else if let feedback {
+                        Text(feedback).fixedSize(horizontal: false, vertical: true)
+                    } else {
+                        Text(store.lastSync)
+                    }
                 }
-                LabeledContent("最近同步", value: store.lastSync).font(.footnote).foregroundStyle(.secondary)
-                Text("恢复将替换本机订阅。迁移旧版数据时，请先在旧版上传，再使用同一账号恢复。")
-                    .font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                    .accessibilityIdentifier("sync-help")
-            }.buttonStyle(.plain).padding(24)
-        }.avoidsAppFooter().ignoresSafeArea(.container, edges: .bottom).accessibilityIdentifier("sync-scroll")
-            .background(Color(uiColor: .systemBackground).ignoresSafeArea())
-            .navigationTitle("订阅同步").navigationBarTitleDisplayMode(.inline).toolbar(.visible, for: .navigationBar)
-            .sheet(isPresented: $login) { LoginView().environment(\.appFooterHeight, 0) }
-            .confirmationDialog("用云端订阅替换本机配置？", isPresented: $confirmRestore, titleVisibility: .visible) {
-                Button(role: .destructive) { Task { syncing = true; await store.sync(download: true); syncing = false } }
-                    label: { Text("↓").accessibilityLabel("恢复订阅") }.accessibilityLabel("恢复订阅")
-                Button(role: .cancel) {} label: { Text("×").accessibilityLabel("取消") }.accessibilityLabel("取消")
             }
-    }
-}
-
-private struct SettingsSection<Content: View>: View {
-    let title: String
-    @ViewBuilder let content: Content
-    init(_ title: String, @ViewBuilder content: () -> Content) {
-        self.title = title; self.content = content()
-    }
-    var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text(title).font(.footnote.weight(.medium)).foregroundStyle(.secondary).accessibilityAddTraits(.isHeader)
-            VStack(spacing: 0) { content }
-        }
-    }
-}
-
-private struct SettingsLabel: View {
-    let title: String
-    let symbol: String
-    @ScaledMetric(relativeTo: .body) private var symbolWidth = 24.0
-    init(_ title: String, symbol: String) { self.title = title; self.symbol = symbol }
-    var body: some View {
-        HStack(spacing: 12) {
-            Image(systemName: symbol).font(.body).foregroundStyle(.secondary).frame(width: symbolWidth).accessibilityHidden(true)
-            Text(title).font(.body)
-        }
-    }
-}
-
-private struct SettingsAction: View {
-    let title: String
-    let symbol: String
-    var external = false
-    var value: String?
-    @Environment(\.dynamicTypeSize) private var typeSize
-    init(_ title: String, symbol: String, external: Bool = false, value: String? = nil) {
-        self.title = title; self.symbol = symbol; self.external = external; self.value = value
-    }
-    var body: some View {
-        HStack(spacing: 12) {
-            VStack(alignment: .leading, spacing: 4) {
-                SettingsLabel(title, symbol: symbol)
-                if typeSize.isAccessibilitySize, let value { Text(value).font(.subheadline).foregroundStyle(.secondary) }
+            .contentMargins(.top, 12, for: .scrollContent)
+            .environment(\.defaultMinListRowHeight, 48)
+            .accessibilityIdentifier("sync-form")
+            .disabled(!store.loggedIn || syncing)
+            .navigationTitle("订阅同步").navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button { dismiss() } label: { Image(systemName: "xmark") }
+                        .disabled(syncing).accessibilityLabel("关闭").accessibilityIdentifier("sync-close")
+                }
             }
-            Spacer(minLength: 12)
-            if !typeSize.isAccessibilitySize, let value { Text(value).font(.subheadline).foregroundStyle(.secondary) }
-            Image(systemName: external ? "arrow.up.right" : "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.tertiary).accessibilityHidden(true)
-        }.padding(.vertical, typeSize.isAccessibilitySize ? 12 : 0)
-            .frame(maxWidth: .infinity, minHeight: 52, alignment: .leading).contentShape(Rectangle())
+            .onChange(of: feedback) { _, message in
+                if let message { AccessibilityNotification.Announcement(message).post() }
+            }
+        }
+        .presentationDetents([.height(288), .large])
+        .presentationDragIndicator(.visible)
+        .interactiveDismissDisabled(syncing)
+    }
+
+    private func sync(download: Bool) {
+        guard store.loggedIn, !syncing else { return }
+        syncing = true
+        feedback = nil
+        Task {
+            defer { syncing = false }
+            do {
+                try await store.sync(download: download)
+                feedback = (download ? "已恢复" : "已上传") + " · " + store.lastSync
+            } catch is CancellationError { return }
+            catch {
+                if store.loggedIn { feedback = error.localizedDescription }
+                else { store.error = error.localizedDescription }
+            }
+        }
     }
 }
 
