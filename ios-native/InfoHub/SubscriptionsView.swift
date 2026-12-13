@@ -9,7 +9,7 @@ struct SubscriptionsView: View {
     private let horizontalInset: CGFloat = 24
 
     var body: some View {
-        let inset = store.feedDensity.spacing(8)
+        let inset: CGFloat = store.readingSize == "large" ? 10 : 6
         ScrollViewReader { proxy in
         List {
             Section {
@@ -31,7 +31,7 @@ struct SubscriptionsView: View {
                             set: { store.setChannelEnabled($0, id: channel.id) }
                         )).labelsHidden().disabled(!channel.supported)
                     }
-                        .frame(minHeight: 44)
+                        .frame(minHeight: 48)
                         .listRowInsets(EdgeInsets(top: inset, leading: horizontalInset, bottom: inset, trailing: horizontalInset))
                         .listRowBackground(Color.clear)
                         .swipeActions {

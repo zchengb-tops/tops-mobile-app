@@ -584,12 +584,16 @@ struct OverviewArticleLayout: Layout {
         let copyWidth = max(0, bounds.width - coverWidth - spacing)
         let copyProposal = ProposedViewSize(width: copyWidth, height: nil)
         let copy = subviews[coverFirst ? 1 : 0]
+        // The source button's invisible top padding shifts the visible text center down.
+        // Keep its full hit area and align the cover to the visible content.
+        let visibleCenterY = bounds.midY + coverTopInset / 2
         copy.place(at: CGPoint(x: coverFirst ? bounds.minX + coverWidth + spacing : bounds.minX,
-                               y: bounds.minY),
-                   anchor: .topLeading, proposal: copyProposal)
-        subviews[coverFirst ? 0 : 1].place(at: CGPoint(x: coverFirst ? bounds.minX : bounds.maxX - coverWidth,
-                                                    y: bounds.minY + coverTopInset),
-                                         anchor: .topLeading, proposal: ProposedViewSize(width: coverWidth, height: coverWidth / 1.5))
+                               y: bounds.midY),
+                   anchor: .leading, proposal: copyProposal)
+        subviews[coverFirst ? 0 : 1].place(
+            at: CGPoint(x: coverFirst ? bounds.minX : bounds.maxX - coverWidth, y: visibleCenterY),
+            anchor: .leading, proposal: ProposedViewSize(width: coverWidth, height: coverWidth / 1.5)
+        )
     }
 }
 
@@ -908,8 +912,7 @@ struct NewsRow: View {
                 }
                 articleCopy {
                     VStack(alignment: .leading, spacing: density.spacing(12)) {
-                        title.lineLimit(3).fixedSize(horizontal: false, vertical: true)
-                            .accessibilityIdentifier("sspai-title-\(item.index)")
+                        title.lineLimit(2).truncationMode(.tail).fixedSize(horizontal: false, vertical: true)
                         editorialMetadata
                     }.frame(maxWidth: .infinity, alignment: .leading)
                 }

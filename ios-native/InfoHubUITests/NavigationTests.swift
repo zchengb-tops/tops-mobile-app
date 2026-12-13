@@ -861,6 +861,17 @@ final class NavigationTests: XCTestCase {
             app.terminate()
         }
     }
+    func testSubscriptionSpacingAtEachReadingSize() {
+        for size in ["small", "system", "large"] {
+            let app = launchRSSFixture(scenario: "feed", run: "row-spacing", readingSize: size)
+            let first = app.switches["订阅 测试资讯 a"].firstMatch
+            let second = app.switches["订阅 测试资讯 b"].firstMatch
+            waitUntilHittable(first)
+            waitUntilHittable(second)
+            XCTAssertEqual(second.frame.midY - first.frame.midY, size == "large" ? 68 : 60, accuracy: 1)
+            app.terminate()
+        }
+    }
     func testRSSSwipeActionsInBothAppearances() throws {
         for appearance in ["dark", "light"] {
             let app = launchRSSFixture(scenario: "feed", appearance: appearance, run: "swipe-actions")
@@ -1036,12 +1047,12 @@ final class NavigationTests: XCTestCase {
         }
     }
     private func launchRSSFixture(scenario: String = "success", appearance: String = "light",
-                                  run: String = UUID().uuidString) -> XCUIApplication {
+                                  run: String = UUID().uuidString, readingSize: String = "system") -> XCUIApplication {
         let app = XCUIApplication()
         app.launchEnvironment["INFOHUB_UI_TEST_RSS"] = scenario
         app.launchEnvironment["INFOHUB_UI_TEST_RSS_RUN"] = run
         app.launchArguments = ["-native.appearance", appearance == "dark" ? "dark" : "light", "-native.selectedChannel", "sina",
-                               "-native.readingSize", "system", "-native.syncEnabled", "NO"]
+                               "-native.readingSize", readingSize, "-native.syncEnabled", "NO"]
         if appearance == "accessibility" {
             app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"]
         }
@@ -1988,7 +1999,9 @@ final class NavigationTests: XCTestCase {
                 let visibleTop = source.frame.midY - 8 // The large-reading label is 16pt tall, inside a 44pt target.
                 XCTAssertEqual(cover.frame.width, 140, accuracy: 1)
                 XCTAssertEqual(cover.frame.height, 140 / 1.5, accuracy: 1, "All summary covers retain 3:2 regardless of text height")
-                XCTAssertEqual(cover.frame.minY, visibleTop, accuracy: 1, "Align to the visible logo/name, not the 44pt button bounds")
+                XCTAssertEqual(cover.frame.midY, (visibleTop + copy.frame.maxY) / 2, accuracy: 1)
+                let headline = app.staticTexts["\(channel)-title-\(index)"].firstMatch
+                XCTAssertLessThanOrEqual(headline.frame.height, channel == "sspai" ? 58 : 51, "At most two lines at Large")
                 XCTAssertLessThanOrEqual(copy.frame.maxX, app.frame.maxX - 19)
                 XCTAssertGreaterThanOrEqual(source.frame.height, 44, "Preserve the channel shortcut's touch target")
                 if channel == "36kr" {
@@ -2028,9 +2041,10 @@ final class NavigationTests: XCTestCase {
         }
         XCTAssertFalse(blueRows.isEmpty, "The visible 36kr logo must be in the screenshot crop")
         if let top = blueRows.first {
-            XCTAssertEqual(app.buttons["featured-cover-36kr-2"].frame.minY,
-                           source.frame.minY + CGFloat(top) / scale, accuracy: 3, // Allow the logo asset's transparent edge and pixel rounding.
-                           "The cover's upper edge must match the actual logo pixels, not the touch target")
+            let visibleTop = source.frame.minY + CGFloat(top) / scale
+            let copy = app.buttons.containing(.staticText, identifier: "36kr-title-2").firstMatch
+            XCTAssertEqual(app.buttons["featured-cover-36kr-2"].frame.midY,
+                           (visibleTop + copy.frame.maxY) / 2, accuracy: 2, "Center on the visible logo through metadata")
         }
         capture(app, "Featured-landscape-covers-large-reading")
     }
@@ -2057,8 +2071,9 @@ final class NavigationTests: XCTestCase {
             let lastCover = app.buttons["featured-cover-sspai-3"]
             let lastBottom = max(last.frame.maxY, lastCover.exists ? lastCover.frame.maxY : last.frame.maxY)
             let coverHeight = accessibility && nextCover.exists ? nextCover.frame.height + 12 : 0
-            XCTAssertGreaterThanOrEqual(next.frame.minY - lastBottom, 0)
-            XCTAssertLessThanOrEqual(next.frame.minY - lastBottom, coverHeight + 18,
+            let nextTop = accessibility || !nextCover.exists ? next.frame.minY : min(next.frame.minY, nextCover.frame.minY - 14.5)
+            XCTAssertGreaterThanOrEqual(nextTop - lastBottom, 0)
+            XCTAssertLessThanOrEqual(nextTop - lastBottom, coverHeight + 18,
                                     "Do not add a channel-sized gap beyond the accessibility layout's stacked cover")
             let feed = app.scrollViews["feed-featured"]
             let railBottom = app.buttons["channel-menu"].frame.maxY
@@ -2106,8 +2121,8 @@ final class NavigationTests: XCTestCase {
                         XCTAssertTrue(cover.exists)
                         let visibleTop = badge.frame.midY - 7.5 // Standard 15pt visible source label.
                         XCTAssertEqual(cover.frame.width, 140, accuracy: 1, "Overview covers share the extension's landscape dimensions")
-                        XCTAssertEqual(cover.frame.minY, visibleTop, accuracy: 1,
-                                       "The cover starts at the visible source label, below the button's transparent top padding")
+                        let copy = app.buttons.containing(.staticText, identifier: "\(channel)-title-\(index)").firstMatch
+                        XCTAssertEqual(cover.frame.midY, (visibleTop + copy.frame.maxY) / 2, accuracy: 1)
                         XCTAssertEqual(cover.frame.height, 140 / 1.5, accuracy: 1,
                                        "The cover must not expand with its text column")
                     }

@@ -529,10 +529,13 @@ final class ContractTests: XCTestCase {
                         context.draw(image, in: CGRect(x: 0, y: 0, width: pixelWidth, height: height))
                     }
                     let x = coverFirst ? 210 : pixelWidth - 210
+                    let textX = coverFirst ? pixelWidth - 10 : 10
+                    var textRows = [Int]()
                     var artworkRows = 0
                     var transparentRows = 0
                     for y in 0..<height {
                         let offset = (y * pixelWidth + x) * 4
+                        if pixels[(y * pixelWidth + textX) * 4 + 3] == 255 { textRows.append(y) }
                         if pixels[offset + 3] == 255 { artworkRows += 1 }
                         if pixels[offset + 3] == 0 { transparentRows += 1 }
                     }
@@ -549,6 +552,11 @@ final class ContractTests: XCTestCase {
                             }
                         }
                     }
+                    let textStart = try XCTUnwrap(textRows.first)
+                    let textEnd = try XCTUnwrap(textRows.last)
+                    XCTAssertEqual(textStart + textEnd, height - 1, accuracy: 2, "Center the text block when the cover is taller")
+                    XCTAssertEqual(minY + maxY, textStart + topInset * 3 + textEnd, accuracy: 2,
+                                   "Center the artwork on visible text, excluding the shortcut's top padding")
                     XCTAssertGreaterThan(maxX - minX, 100)
                     XCTAssertEqual(maxX - minX, maxY - minY, accuracy: 1, "A source circle must remain circular, not become an ellipse")
                 }
