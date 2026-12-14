@@ -97,12 +97,35 @@ struct API {
 
     // The public proxy lives beside /api and must never receive the user's InfoHub token.
     func polymarketPage(category: Polymarket.Category, cursor: String?) async throws -> Polymarket {
+        #if DEBUG
+        if ProcessInfo.processInfo.environment["INFOHUB_UI_TEST_MARKET_OVERVIEW"] == "1" {
+            let payload = try await RSSUITestAPI.shared.request("polymarket/api/events", scenario: "success")
+            return try Polymarket(payload: payload, category: category)
+        }
+        #endif
         var url = baseURL.deletingLastPathComponent().appendingPathComponent("polymarket/api/events")
         if category != .all || cursor != nil { url.appendPathComponent(category.rawValue) }
         if let cursor {
             guard Polymarket.validCursor(cursor) else { throw APIError.message("预测事件分页无效") }
             url.appendPathComponent(cursor)
         }
+        let payload = try await publicJSON(at: url, error: "预测事件暂时不可用")
+        return try Polymarket(payload: payload, category: category)
+    }
+
+    func metalPrices(for period: MetalPeriod) async throws -> [MetalPeriod: PreciousMetals] {
+        #if DEBUG
+        if ProcessInfo.processInfo.environment["INFOHUB_UI_TEST_METALS"] == "1" ||
+            ProcessInfo.processInfo.environment["INFOHUB_UI_TEST_MARKET_OVERVIEW"] == "1" {
+            let payload = try await RSSUITestAPI.shared.request(period.path, scenario: "success")
+            return try PreciousMetals.snapshots(payload, for: period)
+        }
+        #endif
+        let payload = try await publicJSON(at: baseURL.appendingPathComponent(period.path), error: "金银价格暂时不可用")
+        return try PreciousMetals.snapshots(payload, for: period)
+    }
+
+    private func publicJSON(at url: URL, error: String) async throws -> JSON {
         #if DEBUG
         if ProcessInfo.processInfo.environment["INFOHUB_UI_TEST_RSS"] != nil ||
             (ProcessInfo.processInfo.environment["INFOHUB_TEST_FAKE_CREDENTIALS"] == "1" && baseURL.host?.hasSuffix(".invalid") != true) {
@@ -113,10 +136,10 @@ struct API {
         request.httpShouldHandleCookies = false
         let (data, response) = try await session.data(for: request)
         guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
-            throw APIError.message("预测事件暂时不可用")
+            throw APIError.message(error)
         }
-        let payload = try JSONDecoder().decode(JSON.self, from: data)
-        return try Polymarket(payload: payload, category: category)
+        try Task.checkCancellation()
+        return try JSONDecoder().decode(JSON.self, from: data)
     }
 
     func overviewSettings(token: String) async throws -> (settings: OverviewSettings, version: Int)? {
@@ -209,6 +232,47 @@ private actor RSSUITestAPI {
             if shouldFail { throw APIError.message("测试订阅失败，请重试") }
             response = #"{"description":"Fixture RSS metadata","iconUrl":""}"#
         case "rss-resource/title": response = #""自定义测试来源""#
+        case "news-channels/default" where ProcessInfo.processInfo.environment["INFOHUB_UI_TEST_MARKET_OVERVIEW"] == "1":
+            response = #"""
+            [{"channelCode":"preciousMetals","tabTitle":"金银走势","isExtensionEnabled":true,"isDefaultSubscribed":true},
+             {"channelCode":"polymarket","tabTitle":"Polymarket","isExtensionEnabled":true,"isDefaultSubscribed":true}]
+            """#
+        case "polymarket/api/events":
+            response = #"""
+            {"events":[
+              {"slug":"first","title":"测试事件一","volume24hUsd":0,"outcomes":[{"label":"Yes","probability":0.0005},{"label":"No","probability":0.9995}]},
+              {"slug":"second","title":"测试事件二","outcomes":[{"label":"第二个选项","probability":0.76}]},
+              {"slug":"third","title":"测试事件三","outcomes":[{"label":"Yes","probability":0.52}]},
+              {"slug":"fourth","title":"测试事件四","outcomes":[{"label":"No","probability":0.51}]}
+            ]}
+            """#
+        case "news/precious-metals/intraday" where ProcessInfo.processInfo.environment["INFOHUB_UI_TEST_MARKET_OVERVIEW"] == "1":
+            response = #"""
+            {"date":"2026-12-14","timeZone":"Asia/Shanghai","series":{
+              "goldUsdOz":{"symbol":"XAU","prices":{"2026-12-12T00:00":3000,"2026-12-12T00:01":3100}},
+              "silverUsdOz":{"symbol":"XAG","prices":{"2026-12-12T00:00":35,"2026-12-12T00:01":40}},
+              "goldCnyGram":{"symbol":"Au(T+D)","sourceUrl":"https://www.sge.com.cn/","prices":{"2026-12-12T00:00":800,"2026-12-12T02:29":808}},
+              "silverCnyGram":{"symbol":"Ag(T+D)","sourceUrl":"https://www.sge.com.cn/","prices":{"2026-12-12T00:00":10,"2026-12-12T02:29":9.5}}
+            }}
+            """#
+        case "news-channels/default" where ProcessInfo.processInfo.environment["INFOHUB_UI_TEST_METALS"] == "1":
+            response = #"[{"channelCode":"preciousMetals","tabTitle":"金银走势","isExtensionEnabled":true,"isDefaultSubscribed":true}]"#
+        case "news/precious-metals", "news/precious-metals/history":
+            response = #"""
+            {
+              "goldUsdOz":{"prices":{"2025-12-13":2300,"2026-07-01":3000,"2026-12-01":3100,"2026-12-11":3200}},
+              "silverUsdOz":{"prices":{"2026-12-01":31,"2026-12-11":40}},
+              "goldCnyGram":{"prices":{"2026-12-01":700,"2026-12-10":800}},
+              "silverCnyGram":{"prices":{"2026-12-01":8,"2026-12-10":10}}
+            }
+            """#
+        case "news/precious-metals/intraday":
+            response = #"""
+            {"date":"2026-12-14","timeZone":"Asia/Shanghai","series":{
+              "goldUsdOz":{"symbol":"XAU","prices":{"2026-12-12T00:00":3000,"2026-12-12T00:01":3100}},
+              "silverUsdOz":{"symbol":"XAG","prices":{"2026-12-12T00:00":35,"2026-12-12T00:01":40}}
+            }}
+            """#
         case "news-channels/default" where ProcessInfo.processInfo.environment["INFOHUB_UI_TEST_APPLE_PODCASTS"] == "1":
             response = #"[{"channelCode":"applePodcasts","title":"Apple Podcasts","isAppEnabled":false,"isExtensionEnabled":true,"isDefaultSubscribed":true}]"#
         case ApplePodcasts.path where ProcessInfo.processInfo.environment["INFOHUB_UI_TEST_APPLE_PODCASTS"] == "1":

@@ -67,7 +67,7 @@ struct Channel: Identifiable, Codable, Equatable {
         set { raw["enable"] = .bool(newValue) }
     }
     var supported: Bool { isRSS || Self.codes.contains(code) }
-    static let codes: Set<String> = ["featured", "sina", "zhihu", "sspai", "arena", "xiaoyuzhou", "stock", "36kr", "doubanMovie", "bilibili", "nnGroup", "tiobe", "history", "github", "artificialAnalysis", ApplePodcasts.code, CodexRadar.code, Polymarket.code]
+    static let codes: Set<String> = ["featured", "sina", "zhihu", "sspai", "arena", "xiaoyuzhou", "stock", "36kr", "doubanMovie", "bilibili", "nnGroup", "tiobe", "history", "github", "artificialAnalysis", ApplePodcasts.code, CodexRadar.code, Polymarket.code, PreciousMetals.code]
     var visibleInMobile: Bool { isRSS || code != "aiNews" }
     var assetName: String { code == "featured" && !isRSS ? "InfoHubLogo" : "channel-\(code)" }
 
@@ -76,7 +76,7 @@ struct Channel: Identifiable, Codable, Equatable {
         var channels = existing
         let incoming = remote.filter {
             $0.supported && ($0.raw["isAppEnabled"].flag || $0.code == "artificialAnalysis"
-                || ([ApplePodcasts.code, CodexRadar.code, Polymarket.code].contains($0.code) && $0.raw["isExtensionEnabled"].flag))
+                || ([ApplePodcasts.code, CodexRadar.code, Polymarket.code, PreciousMetals.code].contains($0.code) && $0.raw["isExtensionEnabled"].flag))
         }
         for channel in incoming where !channels.contains(where: { $0.code == channel.code && !$0.isRSS }) {
             channels.append(channel)

@@ -205,8 +205,7 @@ private struct MarketRow: View {
     }
 
     private func volume(_ value: Double) -> some View {
-        Text("$" + value.formatted(.number.notation(.compactName)
-            .precision(.fractionLength(0...2)).locale(Locale(identifier: "en_US"))))
+        Text(Polymarket.volumeLabel(value))
             .channelText(11.5).monospacedDigit().foregroundStyle(colors.muted).fixedSize()
             .accessibilityLabel("24 小时成交量 \(value.formatted(.currency(code: "USD")))")
     }
@@ -257,5 +256,46 @@ private struct MarketColors {
         bar = color(0x91b2ee, 0x5874a3)
         track = color(0xe9eef6, 0x333c49)
         divider = color(0xe5e8ed, 0x3b3e43)
+    }
+}
+
+private extension Polymarket {
+    static func volumeLabel(_ value: Double) -> String {
+        "$" + value.formatted(.number.notation(.compactName)
+            .precision(.fractionLength(0...2)).locale(Locale(identifier: "en_US")))
+    }
+}
+
+struct PolymarketSummary: View {
+    let events: [Polymarket.Event]
+    @Environment(\.colorScheme) private var scheme
+    @Environment(AppStore.self) private var store
+
+    var body: some View {
+        let colors = MarketColors(scheme: scheme)
+        ForEach(events) { event in
+            let leader = event.outcomes[event.leader]
+            NavigationLink(value: event.article) {
+                HStack(spacing: 10) {
+                    if let icon = event.icon {
+                        Artwork(url: icon, symbol: "chart.bar", showsLoadingSkeleton: true)
+                            .frame(width: 30, height: 30).clipShape(RoundedRectangle(cornerRadius: 7))
+                    }
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(event.article.title).channelText(14.5, weight: .medium).lineLimit(2)
+                        Text(leader.label).channelText(12).foregroundStyle(colors.muted).lineLimit(1)
+                    }.frame(maxWidth: .infinity, alignment: .leading)
+                    VStack(alignment: .trailing, spacing: 4) {
+                        Text(leader.probability, format: .percent.precision(.fractionLength(0...2)))
+                            .channelText(16, weight: .semibold).foregroundStyle(colors.blue)
+                        if let amount = event.volume {
+                            Text("24h " + Polymarket.volumeLabel(amount)).channelText(11).foregroundStyle(colors.muted)
+                        }
+                    }.monospacedDigit().fixedSize()
+                }
+                .padding(.vertical, store.feedDensity.spacing(8))
+                .frame(minHeight: 44).contentShape(Rectangle())
+            }.buttonStyle(.plain).accessibilityIdentifier("featured-polymarket-" + event.id)
+        }
     }
 }

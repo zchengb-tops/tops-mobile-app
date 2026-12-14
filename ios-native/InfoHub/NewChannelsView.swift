@@ -270,6 +270,7 @@ private struct ChannelDataState: View {
 struct FeaturedContent: View {
     @Environment(AppStore.self) private var store
     let settings: OverviewSettings
+    var isPreview = false
 
     private var density: FeedDensity { store.feedDensity }
 
@@ -287,6 +288,7 @@ struct FeaturedContent: View {
                 return feeds.isEmpty ? nil : Group(id: section, subscriptions: feeds)
             }
             let channels = sources.filter { channel in
+                if channel.code == PreciousMetals.code || channel.code == Polymarket.code { return true }
                 if channel.code == CodexRadar.code { return store.codexRadar != nil }
                 if channel.code == "artificialAnalysis" { return store.analysis.intelligence != nil }
                 return !items(for: channel).isEmpty
@@ -296,6 +298,14 @@ struct FeaturedContent: View {
     }
 
     var body: some View {
+        let active = isPreview || store.selectedChannel == "featured"
+        let sources = active ? settings.marketPreviews(in: store.channels) : []
+        sections.task(id: sources) {
+            await store.overviewMarkets.load(sources, using: store.api)
+        }
+    }
+
+    @ViewBuilder private var sections: some View {
         let groups = visibleGroups
         if groups.isEmpty {
             if store.loading {
@@ -375,9 +385,35 @@ struct FeaturedContent: View {
         default: return items
         }
     }
+    @ViewBuilder private func marketPreview(_ code: String) -> some View {
+        let markets = store.overviewMarkets
+        let failed = markets.failures.contains(code)
+        if failed {
+            Button {
+                Task { await markets.load([code], using: store.api, refresh: true) }
+            } label: {
+                Label("刷新失败，点按重试", systemImage: "arrow.clockwise")
+                    .font(.footnote).foregroundStyle(.secondary).frame(minHeight: 44)
+            }.buttonStyle(.plain)
+        }
+        if code == PreciousMetals.code, let quotes = markets.quotes {
+            MetalQuoteSummary(quotes: quotes)
+        } else if code == Polymarket.code, let events = markets.events {
+            if events.isEmpty {
+                Text("暂无开放的预测事件").channelText(13).foregroundStyle(.secondary)
+            } else {
+                PolymarketSummary(events: events)
+            }
+        } else if !failed {
+            ProgressView().frame(maxWidth: .infinity, minHeight: 64)
+        }
+    }
+
     @ViewBuilder private func featuredItems(_ channel: Channel) -> some View {
         let items = items(for: channel)
-        if channel.code == CodexRadar.code, let radar = store.codexRadar {
+        if channel.code == PreciousMetals.code || channel.code == Polymarket.code {
+            marketPreview(channel.code).padding(.horizontal, 20)
+        } else if channel.code == CodexRadar.code, let radar = store.codexRadar {
             CodexRadarSummary(radar: radar)
         } else if channel.code == "artificialAnalysis", let chart = store.analysis.intelligence {
             AnalysisChartView(chart: chart).padding(.horizontal, 20)

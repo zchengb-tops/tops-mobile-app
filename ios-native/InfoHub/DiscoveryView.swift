@@ -307,11 +307,15 @@ struct ChannelFeed: View, Equatable {
     @State private var rssShowsTime = false
     @StateObject private var scrollController = FeedScrollController()
     private var density: FeedDensity { store.feedDensity }
+    private var fillsViewport: Bool {
+        !channel.isRSS && (channel.code == "stock" || channel.code == PreciousMetals.code)
+    }
+    private var topInset: CGFloat { channel.code == "history" ? density.spacing(20) : 4 }
     private var readingClearance: CGFloat {
         if channel.isRSS || channel.code == "featured" { return 116 }
         // Together with the feed's 24pt inset, clear the 44pt back-to-top button and its 12pt gap.
         if channel.code == "artificialAnalysis" { return 32 }
-        return channel.code == "stock" ? 0 : 16
+        return fillsViewport ? 0 : 16
     }
     @ViewBuilder
     var body: some View {
@@ -321,19 +325,23 @@ struct ChannelFeed: View, Equatable {
                 ScrollView {
                     LazyVStack(spacing: 0) { feedContent(viewportSize: viewport.size) }
                         .background(FeedScrollAnchor(controller: scrollController).frame(width: 0, height: 0))
-                        .padding(.top, channel.code == "history" ? density.spacing(20) : 4).padding(.bottom, channel.code == "stock" ? 0 : 24)
+                        .padding(.top, topInset).padding(.bottom, fillsViewport ? 0 : 24)
                         .id("feed-top-\(channel.id)")
                         .onGeometryChange(for: Bool.self) { geometry in
                             geometry.frame(in: .named("feed-scroll-\(channel.id)")).minY < -240
                         } action: { showsBackToTop = $0 }
                 }
                 .coordinateSpace(name: "feed-scroll-\(channel.id)")
-                // The viewport-sized map already budgets for the footer; article-only clearance would create a blank scroll range.
+                // Viewport-sized charts already budget for the footer.
                 .avoidsAppFooter(readingClearance: readingClearance)
                 .background((channel.isRSS && rssViewMode == "card" && colorScheme == .light ? Color(white: 0.975) : Color(uiColor: .systemBackground)).ignoresSafeArea())
                 .refreshable {
-                    if channel.code == Polymarket.code && !channel.isRSS {
+                    if channel.code == "featured" && !channel.isRSS {
+                        await store.refreshOverview()
+                    } else if channel.code == Polymarket.code && !channel.isRSS {
                         await store.polymarket.refresh()
+                    } else if channel.code == PreciousMetals.code && !channel.isRSS {
+                        await store.metals.refresh(using: store.api)
                     } else {
                         await store.refresh()
                     }
@@ -402,6 +410,8 @@ struct ChannelFeed: View, Equatable {
             CodexRadarContent()
         } else if channel.code == Polymarket.code, !channel.isRSS {
             PolymarketContent(feed: store.polymarket, width: viewportSize.width)
+        } else if channel.code == PreciousMetals.code, !channel.isRSS {
+            PreciousMetalsView(feed: store.metals, availableHeight: max(0, viewportSize.height - footerHeight - topInset))
         } else {
             if channel.code == "arena" {
                 VStack(alignment: .leading, spacing: 4) {
@@ -448,7 +458,7 @@ struct ChannelFeed: View, Equatable {
                     StockMap(items: items).padding(.horizontal, 16)
                 }
                 // The measured footer already includes its top inset; reserve only the feed's top clearance.
-                .frame(height: max(0, viewportSize.height - footerHeight - 4))
+                .frame(height: max(0, viewportSize.height - footerHeight - topInset))
             } else {
                 if channel.code == ApplePodcasts.code && !channel.isRSS {
                     Text("中国区热门单集").channelText(14, weight: .medium).foregroundStyle(.secondary)

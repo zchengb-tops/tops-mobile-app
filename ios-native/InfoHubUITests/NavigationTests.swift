@@ -446,6 +446,58 @@ final class NavigationTests: XCTestCase {
         waitUntilHittable(app.buttons["使用邮箱登录"])
         app.terminate()
     }
+    func testMetalsRangesInspectionAndPaging() {
+        let app = XCUIApplication()
+        app.launchEnvironment["INFOHUB_UI_TEST_RSS"] = "success"
+        app.launchEnvironment["INFOHUB_UI_TEST_METALS"] = "1"
+        app.launchEnvironment["INFOHUB_TEST_FAKE_CREDENTIALS"] = "1"
+        for (appearance, size) in [("light", "system"), ("dark", "large")] {
+            app.launchArguments = ["-native.appearance", appearance, "-native.selectedChannel", "preciousMetals",
+                                   "-native.readingSize", size, "-native.syncEnabled", "NO"]
+            app.launch()
+            let tab = app.buttons["tab-preciousMetals"]
+            let feed = app.scrollViews["feed-preciousMetals"]
+            let chart = feed.descendants(matching: .any)["metals-chart-london"].firstMatch
+            waitUntilHittable(chart)
+            XCTAssertTrue(tab.isSelected)
+            XCTAssertTrue(feed.buttons["metals-1M"].isSelected)
+            XCTAssertTrue(feed.buttons["metals-ratios"].label.contains("80.00"))
+            let shanghai = feed.descendants(matching: .any)["metals-chart-shanghai"].firstMatch
+            XCTAssertGreaterThanOrEqual(chart.frame.height, 130)
+            XCTAssertEqual(chart.frame.height, shanghai.frame.height, accuracy: 1)
+            let footer = app.buttons["mini-player"].exists ? app.buttons["mini-player"] : app.buttons["nav-0"]
+            let gap = footer.frame.minY - shanghai.frame.maxY
+            XCTAssertLessThanOrEqual(gap, 20, "The charts should use the space above the footer")
+            capture(app, "Metals-\(appearance)")
+            if gap < 8 {
+                XCTAssertEqual(chart.frame.height, 132, accuracy: 1)
+                chart.swipeUp(velocity: .fast)
+                XCTAssertGreaterThanOrEqual(footer.frame.minY - shanghai.frame.maxY, 8)
+                chart.swipeDown(velocity: .fast)
+            }
+            let left = chart.coordinate(withNormalizedOffset: CGVector(dx: 0.05, dy: 0.5))
+            let right = chart.coordinate(withNormalizedOffset: CGVector(dx: 0.84, dy: 0.5))
+            left.tap()
+            XCTAssertTrue(feed.buttons["metals-ratios"].label.contains("100.00"))
+            XCTAssertEqual(feed.staticTexts.matching(identifier: "2026-12-01").count, 2)
+            left.press(forDuration: 0.45, thenDragTo: right)
+            XCTAssertTrue(tab.isSelected)
+            XCTAssertTrue(feed.buttons["metals-ratios"].label.contains("80.00"))
+            for period in ["6M", "1Y", "ALL", "1D"] {
+                let button = feed.buttons["metals-\(period)"]
+                button.tap()
+                XCTAssertTrue(button.isSelected)
+            }
+            XCTAssertTrue(feed.staticTexts["12/12 00:01"].waitForExistence(timeout: 5))
+            XCTAssertTrue(feed.staticTexts["暂无报价"].exists)
+            feed.buttons["metals-1M"].tap()
+            left.press(forDuration: 0.05, thenDragTo: right)
+            let switched = XCTNSPredicateExpectation(predicate: NSPredicate(format: "selected == false"), object: tab)
+            XCTAssertEqual(XCTWaiter.wait(for: [switched], timeout: 5), .completed)
+            app.terminate()
+        }
+    }
+
     func testApplePodcastsTabShowsChartAndPlaybackChoices() {
         let app = XCUIApplication()
         app.launchEnvironment["INFOHUB_UI_TEST_RSS"] = "success"
@@ -1833,6 +1885,44 @@ final class NavigationTests: XCTestCase {
             app.terminate()
         }
     }
+    func testOverviewMarketBoardsAndSettings() {
+        let app = XCUIApplication()
+        app.launchEnvironment["INFOHUB_UI_TEST_RSS"] = "success"
+        app.launchEnvironment["INFOHUB_UI_TEST_MARKET_OVERVIEW"] = "1"
+        app.launchEnvironment["INFOHUB_TEST_FAKE_CREDENTIALS"] = "1"
+        app.launchArguments = ["-native.selectedChannel", "featured", "-native.syncEnabled", "NO",
+                               "-native.overview.owner", "fixture-\(UUID().uuidString)"]
+        app.launch()
+        let gold = app.buttons["featured-metal-shanghai-gold"]
+        let silver = app.buttons["featured-metal-shanghai-silver"]
+        let event = app.buttons["featured-polymarket-first"]
+        waitUntilHittable(event)
+        XCTAssertTrue(gold.exists && silver.exists)
+        XCTAssertEqual(gold.frame.minY, silver.frame.minY, accuracy: 1)
+        XCTAssertGreaterThanOrEqual(silver.frame.minX, gold.frame.maxX)
+        XCTAssertTrue(event.label.contains("否") && event.label.contains("99.95%"))
+        XCTAssertTrue(event.label.contains("24h $0"))
+        XCTAssertTrue(app.buttons["featured-polymarket-third"].exists)
+        XCTAssertFalse(app.buttons["featured-polymarket-fourth"].exists)
+        app.buttons["overview-edit"].tap()
+        app.buttons["overview-expand-热点与市场"].tap()
+        let toggle = app.buttons["overview-channel-preciousMetals"]
+        waitUntilHittable(toggle)
+        XCTAssertTrue(app.buttons["overview-channel-polymarket"].isSelected)
+        toggle.tap()
+        app.buttons["overview-toggle-preview"].tap()
+        let preview = app.scrollViews["overview-preview"]
+        XCTAssertTrue(preview.buttons["featured-polymarket-first"].waitForExistence(timeout: 5))
+        XCTAssertFalse(preview.buttons["featured-open-preciousMetals"].exists)
+        app.buttons["overview-save"].tap()
+        waitUntilHittable(event)
+        XCTAssertFalse(gold.exists)
+        app.buttons["featured-open-polymarket"].tap()
+        XCTAssertTrue(app.buttons["tab-polymarket"].isSelected)
+        XCTAssertTrue(app.buttons["tab-preciousMetals"].exists)
+        app.terminate()
+    }
+
     func testPersonalizeOverviewAndRestoreFromSubscriptions() {
         let app = XCUIApplication()
         app.launchEnvironment["INFOHUB_UI_TEST_RSS"] = "success"

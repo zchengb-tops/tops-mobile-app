@@ -345,7 +345,7 @@ final class ContractTests: XCTestCase {
         var settings = try JSONDecoder().decode(OverviewSettings.self, from: Data(input.utf8))
         XCTAssertEqual(settings.order, [.technology, .headlines, .reading, .media, .subscriptions])
         XCTAssertTrue(settings.showSectionTitles)
-        XCTAssertEqual(settings.hiddenChannels, ["stock", "zhihu", "future-channel"])
+        XCTAssertEqual(settings.hiddenChannels, ["stock", "preciousMetals", "polymarket", "zhihu", "future-channel"])
         let weibo = Channel(.object(["channelCode": .string("sina"), "enable": .bool(false)]))
         let feed = Channel(.object(["isRss": .bool(true), "id": .string("rss-a"), "enable": .bool(true)]))
         let disabledFeed = Channel(.object(["isRss": .bool(true), "id": .string("rss-b"), "enable": .bool(false)]))
@@ -362,6 +362,72 @@ final class ContractTests: XCTestCase {
         XCTAssertEqual(try JSONDecoder().decode(OverviewSettings.self, from: JSONEncoder().encode(settings)), settings)
         XCTAssertTrue(OverviewSection.media.codes.contains(ApplePodcasts.code))
         XCTAssertTrue(OverviewSection.technology.codes.contains(CodexRadar.code))
+    }
+
+    func testOverviewCoversAllTabsAndHonorsMarketPreferences() throws {
+        let codes = OverviewSection.allCases.flatMap(\.codes)
+        XCTAssertEqual(Set(codes), Channel.codes.subtracting(["featured"]))
+        XCTAssertEqual(Set(codes).count, codes.count)
+        let metals = Channel(.object(["channelCode": .string(PreciousMetals.code)]))
+        let events = Channel(.object(["channelCode": .string(Polymarket.code)]))
+        let catalog = [events, metals]
+        var settings = OverviewSettings()
+        XCTAssertEqual(settings.visibleChannels(in: .headlines, catalog: catalog), [metals, events])
+        XCTAssertTrue(settings.marketPreviews(in: []).isEmpty)
+        settings.hiddenDetails = ["preciousMetals:金银报价", "polymarket:热门预测"]
+        XCTAssertTrue(settings.marketPreviews(in: catalog).isEmpty)
+        settings.setVisible(true, channel: events)
+        XCTAssertEqual(settings.marketPreviews(in: catalog), [Polymarket.code])
+        settings.setVisible(false, section: .headlines)
+        XCTAssertTrue(settings.marketPreviews(in: catalog).isEmpty)
+    }
+
+    @MainActor func testOverviewMarketsLoadIndependentlyAndKeepPreviousQuotesOnFailure() async throws {
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [ProfileFixtureProtocol.self]
+        let session = URLSession(configuration: config)
+        defer { session.invalidateAndCancel(); ProfileFixtureProtocol.handler = nil }
+        let api = API(baseURL: try XCTUnwrap(URL(string: "https://profile.invalid/api")), session: session)
+        let markets = OverviewMarkets()
+        let sources: Set<String> = [PreciousMetals.code, Polymarket.code]
+        ProfileFixtureProtocol.handler = { request in
+            XCTAssertEqual(request.url?.path, "/api/news/precious-metals/intraday")
+            return (200, #"""
+            {"date":"2026-12-14","timeZone":"Asia/Shanghai","series":{
+              "goldCnyGram":{"symbol":"Au(T+D)","prices":{"2026-12-11T22:00":700,"2026-12-12T00:00":800,"2026-12-12T02:29":808}},
+              "silverCnyGram":{"symbol":"Ag(T+D)","prices":{"2026-12-12T00:00":10,"2026-12-12T02:28":9.5}}
+            }}
+            """#, 0)
+        }
+        await markets.load([PreciousMetals.code], using: api)
+        let quotes = try XCTUnwrap(markets.quotes)
+        XCTAssertEqual(quotes.map(\.quote.tick.display), ["12/12 02:29", "12/12 02:28"])
+        XCTAssertEqual(try XCTUnwrap(quotes.first?.change), 1, accuracy: 0.001)
+        XCTAssertEqual(try XCTUnwrap(quotes.last?.change), -5, accuracy: 0.001)
+        XCTAssertNil(markets.events)
+        ProfileFixtureProtocol.handler = { request in
+            if request.url?.path == "/api/news/precious-metals/intraday" { return (503, "", 0) }
+            XCTAssertEqual(request.url?.path, "/polymarket/api/events")
+            return (200, #"""
+            {"events":[
+              {"slug":"a","title":"First","volume24hUsd":0,"outcomes":[{"label":"Yes","probability":0.2},{"label":"No","probability":0.8}]},
+              {"slug":"a","title":"Duplicate","outcomes":[{"label":"Yes","probability":1}]},
+              {"slug":"b","title":"Second","outcomes":[{"label":"Yes","probability":0.5}]},
+              {"slug":"c","title":"Third","outcomes":[{"label":"Yes","probability":0.6}]},
+              {"slug":"d","title":"Fourth","outcomes":[{"label":"Yes","probability":0.7}]}
+            ]}
+            """#, 0)
+        }
+        await markets.load(sources, using: api, refresh: true)
+        XCTAssertEqual(markets.failures, [PreciousMetals.code])
+        XCTAssertEqual(markets.quotes?.map(\.quote.price), [808, 9.5])
+        XCTAssertEqual(markets.events?.map(\.id), ["a", "b", "c"])
+        let first = try XCTUnwrap(markets.events?.first)
+        XCTAssertEqual(first.outcomes[first.leader].label, "否")
+        XCTAssertEqual(first.volume, 0)
+        ProfileFixtureProtocol.handler = { _ in XCTFail("Hidden and cached previews should skip requests"); return (500, "", 0) }
+        await markets.load([Polymarket.code], using: api)
+        await markets.load([], using: api, refresh: true)
     }
 
     @MainActor func testOverviewSyncPreservesBothCopiesAndSeparatesAccounts() async throws {
@@ -1206,13 +1272,125 @@ final class ContractTests: XCTestCase {
         XCTAssertEqual(ApplePodcasts.releaseLabel(for: lastYear, now: now, calendar: calendar), "2025年12月31日")
     }
 
+    func testMetalsChannelKeepsExistingSubscriptions() throws {
+        let channel = Channel(.object(["channelCode": .string("preciousMetals"), "id": .number(21),
+            "isAppEnabled": .bool(false), "isExtensionEnabled": .bool(true), "isDefaultSubscribed": .bool(true)]))
+        let catalog = Channel.mobileCatalog(existing: [], remote: [channel])
+        var row = try XCTUnwrap(catalog.first { $0.code == "preciousMetals" })
+        XCTAssertTrue(row.enabled)
+        XCTAssertTrue(row.availableInOverview)
+        XCTAssertNotNil(UIImage(named: row.assetName))
+        row.enabled = false
+        row.raw["unknown"] = .string("preserve")
+        XCTAssertEqual(Channel.mobileCatalog(existing: [row], remote: [channel]).filter { $0.code == row.code }, [row])
+    }
+
+    func testMetalsRangesAndSharedTimeline() throws {
+        let payload = try JSONDecoder().decode(JSON.self, from: Data(#"""
+        {
+          "goldUsdOz":{"prices":{"2026-12-10":11,"2026-11-11":10,"2026-11-10":8,"2026-05-01":7,
+            "2026-02-30":17,"2026-12-08":0,"2026-12-07":"1","2026-12-06":-1,"2024-02-29":6},
+            "sourceUrl":"https://finance.sina.com.cn/futures/quotes/XAU.shtml"},
+          "goldCnyGram":{"prices":{"2026-12-08":80,"2026-12-09":90}},
+          "silverCnyGram":{"prices":{"2026-12-08":1,"2026-12-09":1},"sourceUrl":"https://www.sge.com.cn.evil.invalid/"}
+        }
+        """#.utf8))
+        let ranges = try PreciousMetals.snapshots(payload, for: .month)
+        let month = try XCTUnwrap(ranges[.month])
+        let gold = month.markets[0].series[0]
+        XCTAssertEqual(gold.quotes.count, 2)
+        XCTAssertEqual(gold.stats, ["11.00", "10.00", "10.50"])
+        XCTAssertEqual(gold.change(11), 10, accuracy: 0.001)
+        XCTAssertNotNil(gold.source)
+        XCTAssertEqual(ranges[.halfYear]?.markets[0].series[0].quotes.count, 3)
+        XCTAssertEqual(ranges[.year]?.markets[0].series[0].quotes.count, 4)
+        XCTAssertNil(ranges[.all])
+        let all = try XCTUnwrap(PreciousMetals.snapshots(payload, for: .all)[.all])
+        XCTAssertEqual(all.timeline.first?.stamp, "2024-02-29")
+        let shanghai = month.markets[1]
+        XCTAssertEqual(shanghai.series[1].stats, ["1.000", "1.000", "1.000"])
+        XCTAssertNil(shanghai.series[1].source)
+        XCTAssertEqual(shanghai.ratio(at: try XCTUnwrap(shanghai.latest)), 90)
+        XCTAssertNil(shanghai.ratio(at: month.nearestTick(to: 1)))
+        for tick in month.timeline { XCTAssertEqual(month.nearestTick(to: month.x(tick)), tick) }
+        XCTAssertThrowsError(try PreciousMetals.snapshots(.object([:]), for: .month))
+    }
+
+    func testMetalsRejectUnplottablePercentages() {
+        let payload = JSON.object(["goldUsdOz": .object(["prices": .object([
+            "2026-12-10": .number(1e-200), "2026-12-11": .number(1e200)
+        ])])])
+        XCTAssertThrowsError(try PreciousMetals.snapshots(payload, for: .month))
+    }
+
+    func testIntradayMetalsUseOnlyMatchingMinutesAndSymbols() throws {
+        var payload = try JSONDecoder().decode(JSON.self, from: Data(#"""
+        {"date":"2026-12-14","timeZone":"Asia/Shanghai","series":{
+          "goldUsdOz":{"symbol":"XAU","prices":{"2026-12-11T23:59":50,"2026-12-12T00:00":10,"2026-12-12T00:01":11,"2026-12-12T01:00":12,"2026-12-15T00:00":14}},
+          "silverUsdOz":{"symbol":"XAG","prices":{"2026-12-12T00:00":1,"2026-12-12T01:00":2}},
+          "goldCnyGram":{"symbol":"XAU","prices":{"2026-12-12T00:00":100}},
+          "silverCnyGram":{"symbol":"Ag(T+D)","prices":{"2026-12-12T00:00":10.343}}
+        }}
+        """#.utf8))
+        let day = try XCTUnwrap(PreciousMetals.snapshots(payload, for: .day)[.day])
+        XCTAssertTrue(day.showsPreviousSession)
+        XCTAssertEqual(day.timeline.count, 3)
+        XCTAssertEqual(day.markets[0].latest?.display, "12/12 01:00")
+        XCTAssertEqual(day.markets[1].latest?.display, "12/12 00:00")
+        XCTAssertEqual(day.markets[0].ratio(at: day.timeline[0]), 10)
+        XCTAssertNil(day.markets[0].ratio(at: day.timeline[1]))
+        XCTAssertTrue(day.markets[1].series[0].quotes.isEmpty)
+        XCTAssertEqual(day.markets[1].axis.y(0), 0.5, accuracy: 0.001)
+        XCTAssertLessThan(day.x(day.timeline[1]), 0.03)
+        payload["timeZone"] = .string("UTC")
+        XCTAssertThrowsError(try PreciousMetals.snapshots(payload, for: .day))
+    }
+
+    @MainActor func testMetalsPublicRequestsAndRefreshRecovery() async throws {
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [ProfileFixtureProtocol.self]
+        let session = URLSession(configuration: config)
+        defer { session.invalidateAndCancel(); ProfileFixtureProtocol.handler = nil }
+        let api = API(baseURL: try XCTUnwrap(URL(string: "https://profile.invalid/api")), session: session)
+        let feed = MetalsFeed()
+        ProfileFixtureProtocol.handler = { request in
+            XCTAssertNil(request.value(forHTTPHeaderField: "Authorization"))
+            XCTAssertFalse(request.httpShouldHandleCookies)
+            XCTAssertEqual(request.url?.path, "/api/news/precious-metals")
+            return (200, #"{"goldUsdOz":{"prices":{"2026-12-09":100,"2026-12-10":110}}}"#, 0)
+        }
+        await feed.refresh(using: api)
+        feed.period = .halfYear
+        XCTAssertNotNil(feed.snapshot)
+        feed.period = .day
+        XCTAssertNil(feed.snapshot)
+        ProfileFixtureProtocol.handler = { request in
+            XCTAssertEqual(request.url?.path, "/api/news/precious-metals/intraday")
+            return (200, #"{"date":"2026-12-10","timeZone":"Asia/Shanghai","series":{"goldUsdOz":{"symbol":"XAU","prices":{"2026-12-10T10:30":10}}}}"#, 0)
+        }
+        await feed.refresh(using: api)
+        let id = try XCTUnwrap(feed.snapshot?.id)
+        ProfileFixtureProtocol.handler = { _ in (503, "", 0) }
+        await feed.refresh(using: api)
+        XCTAssertTrue(feed.failed)
+        XCTAssertEqual(feed.snapshot?.id, id)
+        feed.period = .all
+        XCTAssertFalse(feed.failed)
+        ProfileFixtureProtocol.handler = { request in
+            XCTAssertEqual(request.url?.path, "/api/news/precious-metals/history")
+            return (200, #"{"goldUsdOz":{"prices":{"2009-01-01":10,"2026-12-10":110}}}"#, 0)
+        }
+        await feed.refresh(using: api)
+        XCTAssertEqual(feed.snapshot?.timeline.first?.stamp, "2009-01-01")
+    }
+
     func testPolymarketAdoptsExtensionCatalogWithoutOverwritingOptOut() throws {
         let remote = Channel(.object(["channelCode": .string("polymarket"), "id": .number(20),
             "isAppEnabled": .bool(false), "isExtensionEnabled": .bool(true), "isDefaultSubscribed": .bool(true)]))
         let catalog = Channel.mobileCatalog(existing: [], remote: [remote])
         var market = try XCTUnwrap(catalog.first { $0.code == Polymarket.code })
         XCTAssertTrue(market.enabled)
-        XCTAssertFalse(market.availableInOverview)
+        XCTAssertTrue(market.availableInOverview)
         XCTAssertNotNil(UIImage(named: market.assetName))
         market.enabled = false
         market.raw["unknown"] = .string("preserve")

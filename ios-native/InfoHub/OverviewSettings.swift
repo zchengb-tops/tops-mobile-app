@@ -11,9 +11,11 @@ enum OverviewSection: String, Codable, CaseIterable, Identifiable {
 
     var id: String { rawValue }
 
+    static let marketCodes = ["stock", PreciousMetals.code, Polymarket.code]
+
     var codes: [String] {
         switch self {
-        case .headlines: return ["sina", "zhihu", "stock"]
+        case .headlines: return ["sina", "zhihu"] + Self.marketCodes
         case .reading: return ["sspai", "36kr", "nnGroup", "history"]
         case .technology: return ["github", "tiobe", "arena", CodexRadar.code, "artificialAnalysis"]
         case .media: return ["xiaoyuzhou", ApplePodcasts.code, "bilibili", "doubanMovie"]
@@ -28,12 +30,13 @@ enum OverviewSection: String, Codable, CaseIterable, Identifiable {
 }
 
 extension Channel {
-    var availableInOverview: Bool { supported && (isRSS ? enabled : code != "featured" && code != Polymarket.code) }
+    var availableInOverview: Bool { supported && (isRSS ? enabled : code != "featured") }
 
     var overviewDetailID: String {
         let labels = ["sina": "热搜", "zhihu": "热榜", "sspai": "近期文章", "36kr": "热门文章",
                       "nnGroup": "设计阅读", "github": "日榜推荐", "xiaoyuzhou": "播客榜单", "bilibili": "每周必看",
                       "doubanMovie": "电影口碑榜", "tiobe": "语言排行", "arena": "模型排行",
+                      PreciousMetals.code: "金银报价", Polymarket.code: "热门预测",
                       CodexRadar.code: "综合 IQ", "artificialAnalysis": "智能指数", "stock": "行情", "history": "历史事件"]
         let detail = isRSS ? "最新文章" : labels[code] ?? "最新资讯"
         return "\(id):\(detail)"
@@ -56,7 +59,7 @@ struct OverviewSettings: Codable, Equatable {
         hiddenDetails = try fields.decode(Set<String>.self, forKey: .hiddenDetails)
         // Older extension settings named individual blocks before they were grouped.
         let legacy: [String: (OverviewSection, [String])] = [
-            "此刻热议": (.headlines, ["sina", "zhihu"]), "市场动态": (.headlines, ["stock"]),
+            "此刻热议": (.headlines, ["sina", "zhihu"]), "市场动态": (.headlines, OverviewSection.marketCodes),
             "值得一读": (.reading, ["sspai", "36kr", "nnGroup"]), "回望今天": (.reading, ["history"]),
             "更多资讯": (.reading, []), "发现开源": (.technology, ["github"]),
             "技术榜单": (.technology, ["tiobe", "arena", CodexRadar.code, "artificialAnalysis"]),
@@ -90,6 +93,11 @@ struct OverviewSettings: Codable, Equatable {
     func visibleChannels(in section: OverviewSection, catalog: [Channel]) -> [Channel] {
         guard !hidden.contains(section) else { return [] }
         return section.channels(in: catalog).filter { $0.availableInOverview && includes($0) }
+    }
+
+    func marketPreviews(in catalog: [Channel]) -> Set<String> {
+        Set(visibleChannels(in: .headlines, catalog: catalog).map(\.code))
+            .intersection([PreciousMetals.code, Polymarket.code])
     }
 
     func hasSelection(in catalog: [Channel]) -> Bool {

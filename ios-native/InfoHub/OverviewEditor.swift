@@ -42,7 +42,7 @@ private struct OverviewEditor: View {
             Group {
                 if preview {
                     ScrollView {
-                        FeaturedContent(settings: draft)
+                        FeaturedContent(settings: draft, isPreview: true)
                             .allowsHitTesting(false)
                             .accessibilityRespondsToUserInteraction(false)
                     }.accessibilityIdentifier("overview-preview")

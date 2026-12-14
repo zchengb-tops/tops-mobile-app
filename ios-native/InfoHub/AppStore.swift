@@ -57,6 +57,8 @@ enum FeedDensity: String, CaseIterable, Identifiable {
     var lastSync = UserDefaults.standard.string(forKey: "native.lastSync") ?? "尚未同步"
     let api: API
     let polymarket: PolymarketFeed
+    let metals = MetalsFeed()
+    let overviewMarkets = OverviewMarkets()
     private let cacheURL = URL.applicationSupportDirectory.appendingPathComponent("InfoHub/news.json")
     private var syncTask: Task<Void, Never>?
     private var profileTask: Task<Void, Never>?
@@ -90,7 +92,8 @@ enum FeedDensity: String, CaseIterable, Identifiable {
         if loggedIn { refreshUserInfo() }
         do {
             let defaults = try await api.request("news-channels/default", query: [
-                URLQueryItem(name: "supportsPolymarket", value: "true")
+                URLQueryItem(name: "supportsPolymarket", value: "true"),
+                URLQueryItem(name: "supportsPreciousMetals", value: "true")
             ]).array.map(Channel.init)
             channels = Channel.mobileCatalog(existing: channels, remote: defaults)
             persistChannels()
@@ -101,6 +104,13 @@ enum FeedDensity: String, CaseIterable, Identifiable {
         await refresh()
         await checkUpdate(silent: true)
     }
+    func refreshOverview() async {
+        let sources = overviewSettings.marketPreviews(in: channels)
+        async let markets: Void = overviewMarkets.load(sources, using: api, refresh: true)
+        await refresh()
+        await markets
+    }
+
     func refresh() async {
         guard !loading else { return }
         loading = true
@@ -396,5 +406,48 @@ enum FeedDensity: String, CaseIterable, Identifiable {
         availableUpdate = newer ? result : nil
         update = availableUpdate
         if !newer && !silent { message = "已是最新版本" }
+    }
+}
+
+// Overview uses intraday quotes and all categories independently of the open tabs' filters.
+@MainActor @Observable final class OverviewMarkets {
+    private(set) var quotes: [PreciousMetals.LatestQuote]?
+    private(set) var events: [Polymarket.Event]?
+    private(set) var failures = Set<String>()
+    private var requests = [String: UUID]()
+
+    func load(_ sources: Set<String>, using api: API, refresh: Bool = false) async {
+        guard !sources.isEmpty else { return }
+        await withTaskGroup(of: Void.self) { group in
+            if sources.contains(PreciousMetals.code), refresh || quotes == nil || failures.contains(PreciousMetals.code) {
+                group.addTask { await self.fetch(PreciousMetals.code, using: api) }
+            }
+            if sources.contains(Polymarket.code), refresh || events == nil || failures.contains(Polymarket.code) {
+                group.addTask { await self.fetch(Polymarket.code, using: api) }
+            }
+        }
+    }
+
+    private func fetch(_ code: String, using api: API) async {
+        guard !Task.isCancelled else { return }
+        let id = UUID()
+        requests[code] = id
+        failures.remove(code)
+        do {
+            if code == PreciousMetals.code {
+                let prices = try await api.metalPrices(for: .day)
+                guard let day = prices[.day] else { throw APIError.message("暂无金银报价") }
+                guard requests[code] == id, !Task.isCancelled else { return }
+                quotes = day.latestQuotes
+            } else {
+                let page = try await api.polymarketPage(category: .all, cursor: nil)
+                guard requests[code] == id, !Task.isCancelled else { return }
+                var seen = Set<String>()
+                events = Array(page.events.filter { seen.insert($0.id).inserted }.prefix(3))
+            }
+        } catch {
+            guard requests[code] == id, !Task.isCancelled else { return }
+            failures.insert(code)
+        }
     }
 }
