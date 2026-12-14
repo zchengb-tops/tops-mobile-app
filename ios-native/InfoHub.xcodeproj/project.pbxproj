@@ -17,6 +17,7 @@
 		DA7A6AD22EF442C8A8A2D8A1 /* Polymarket.swift in Sources */ = {isa = PBXBuildFile; fileRef = DA7A6AD22EF442C8A8A2D8A2 /* Polymarket.swift */; };
 		9100A0000000000000000060 /* PreciousMetals.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9100A0000000000000000061 /* PreciousMetals.swift */; };
 		9100A0000000000000000062 /* PreciousMetalsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9100A0000000000000000063 /* PreciousMetalsView.swift */; };
+		CD0020000000000000000062 /* ChannelErrorPage.swift in Sources */ = {isa = PBXBuildFile; fileRef = CD0020000000000000000063 /* ChannelErrorPage.swift */; };
 		DA7A6AD32EF442C8A8A2D8A1 /* PolymarketView.swift in Sources */ = {isa = PBXBuildFile; fileRef = DA7A6AD32EF442C8A8A2D8A2 /* PolymarketView.swift */; };
 		01A7728FA8E2CCAAA52F205C /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = F638B8A170E042190C5554F1 /* PrivacyInfo.xcprivacy */; };
 		01A7728FA8E2CCAAA52F204C /* Ionicons-LICENSE.txt in Resources */ = {isa = PBXBuildFile; fileRef = F638B8A170E042190C5554E1 /* Ionicons-LICENSE.txt */; };
@@ -70,6 +71,7 @@
 		DA7A6AD22EF442C8A8A2D8A2 /* Polymarket.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Polymarket.swift; sourceTree = "<group>"; };
 		9100A0000000000000000061 /* PreciousMetals.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PreciousMetals.swift; sourceTree = "<group>"; };
 		9100A0000000000000000063 /* PreciousMetalsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PreciousMetalsView.swift; sourceTree = "<group>"; };
+		CD0020000000000000000063 /* ChannelErrorPage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChannelErrorPage.swift; sourceTree = "<group>"; };
 		DA7A6AD32EF442C8A8A2D8A2 /* PolymarketView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PolymarketView.swift; sourceTree = "<group>"; };
 		F638B8A170E042190C5554F1 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; lastKnownFileType = text.xml; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
 		1D16DF0666F1F77A0EAB72E9 /* InfoHubTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = InfoHubTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -147,6 +149,7 @@
 				DA7A6AD22EF442C8A8A2D8A2 /* Polymarket.swift */,
 				9100A0000000000000000061 /* PreciousMetals.swift */,
 				9100A0000000000000000063 /* PreciousMetalsView.swift */,
+				CD0020000000000000000063 /* ChannelErrorPage.swift */,
 				DA7A6AD32EF442C8A8A2D8A2 /* PolymarketView.swift */,
 				A7E28994E095925F6E4939D9 /* InfoHubApp.swift */,
 				9100A0000000000000000051 /* UpdateDialog.swift */,
@@ -351,6 +354,7 @@
 				DA7A6AD22EF442C8A8A2D8A1 /* Polymarket.swift in Sources */,
 				9100A0000000000000000060 /* PreciousMetals.swift in Sources */,
 				9100A0000000000000000062 /* PreciousMetalsView.swift in Sources */,
+				CD0020000000000000000062 /* ChannelErrorPage.swift in Sources */,
 				DA7A6AD32EF442C8A8A2D8A1 /* PolymarketView.swift in Sources */,
 				E74FD57769232BE2E493EBDC /* InfoHubApp.swift in Sources */,
 				9100A0000000000000000050 /* UpdateDialog.swift in Sources */,

@@ -1539,6 +1539,52 @@ final class ContractTests: XCTestCase {
         XCTAssertEqual(charts[1].formatted(226.6), "227")
         XCTAssertEqual(charts[2].formatted(0.133), "$0.133")
     }
+    @MainActor func testNewsFailureIsScopedAndValidEmptyListsRecover() {
+        let store = AppStore()
+        let ordinary = Channel.codes.subtracting(["featured", "github", "artificialAnalysis",
+            ApplePodcasts.code, CodexRadar.code, PreciousMetals.code, Polymarket.code])
+        let previous: JSON = .array([.object(["title": .string("saved")])])
+        store.news = .object(["sina": previous, "github": previous])
+        store.applyNormalNewsResult(.failure(URLError(.notConnectedToInternet)))
+        XCTAssertNil(store.error)
+        XCTAssertEqual(Set(store.channelErrors.keys), ordinary)
+        XCTAssertEqual(store.news["sina"], previous)
+        store.applyNormalNewsResult(.success(.object(["sina": .array([.null]), "zhihu": .array([]), "github": .null])))
+        XCTAssertNotNil(store.channelErrors["sina"])
+        XCTAssertNil(store.channelErrors["zhihu"])
+        XCTAssertNotNil(store.channelErrors["stock"])
+        XCTAssertEqual(store.news["sina"], previous)
+        XCTAssertEqual(store.news["github"], previous)
+        store.applyNormalNewsResult(.success(.object(Dictionary(uniqueKeysWithValues: ordinary.map { ($0, .array([])) }))))
+        XCTAssertTrue(store.channelErrors.isEmpty)
+        XCTAssertEqual(store.news["sina"], .array([]))
+    }
+
+    @MainActor func testRSSFailureKeepsSavedFeedAndRecoversIndependently() {
+        let store = AppStore()
+        func channel(_ url: String) -> Channel {
+            Channel(.object(["isRss": .bool(true), "rssUrl": .string(url)]))
+        }
+        let a = channel("https://example.org/a"), b = channel("https://example.org/b")
+        let urls = Set([a.rssURL, b.rssURL])
+        let saved: JSON = .object(["rssUrl": .string(a.rssURL), "items": .array([.object(["title": .string("saved")])])])
+        let empty: JSON = .object(["rssUrl": .string(b.rssURL), "items": .array([])])
+        store.rss = .object([a.rssURL: saved])
+        store.applyRSSResponse(nil, requested: urls)
+        XCTAssertTrue(store.hasFeedError(a) && store.hasFeedError(b))
+        var failed = saved
+        failed["error"] = .bool(true)
+        failed["items"] = .array([])
+        store.applyRSSResponse(.array([failed, empty]), requested: urls)
+        XCTAssertTrue(store.hasFeedError(a))
+        XCTAssertFalse(store.hasFeedError(b))
+        XCTAssertEqual(store.items(for: a).first?.title, "saved")
+        store.applyRSSResponse(.array([saved]), requested: urls)
+        XCTAssertFalse(store.hasFeedError(a))
+        XCTAssertTrue(store.hasFeedError(b))
+        XCTAssertNil(store.error)
+    }
+
     @MainActor func testSpecialChannelFailuresKeepLastSuccessfulData() throws {
         let store = AppStore()
         store.news = .object(["sina": .array([.string("unchanged")])])
@@ -1551,6 +1597,7 @@ final class ContractTests: XCTestCase {
         var partial = github; partial["weekly"] = .object(["items": .array([]), "errorMessage": .string("retry")])
         store.applyChannelResult(.success(partial), code: "github")
         XCTAssertEqual(store.news["github"]["weekly"], github["weekly"])
+        XCTAssertEqual(store.failedGithubPeriods, [.weekly])
         XCTAssertNotNil(store.channelErrors["github"])
         let analysis = try JSONDecoder().decode(JSON.self, from: Data(#"{"charts":[{"key":"intelligence","points":[{"label":"Model","value":42}]}]}"#.utf8))
         store.applyChannelResult(.success(analysis), code: "artificialAnalysis")

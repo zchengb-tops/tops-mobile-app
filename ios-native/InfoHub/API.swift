@@ -79,7 +79,11 @@ struct API {
         #if DEBUG
         // Explicit subscription UI fixtures intercept every request, including writes and cloud sync.
         if let scenario = ProcessInfo.processInfo.environment["INFOHUB_UI_TEST_RSS"],
-           ["success", "subscribe-error", "load-error", "empty", "feed"].contains(scenario) {
+           ["success", "subscribe-error", "load-error", "empty", "feed", "channel-error"].contains(scenario) {
+            if path == "normal-news", scenario == "channel-error",
+               !query.contains(URLQueryItem(name: "omitFailedChannels", value: "true")) {
+                throw APIError.message("未启用频道错误识别")
+            }
             if path == "user/news-channel-config", ProcessInfo.processInfo.environment["INFOHUB_UI_TEST_LOGIN_STATE"] == "1" {
                 return body == nil ? .object(["content": .string("")]) : .object(["newVersion": .string("fixture-upload")])
             }
@@ -165,7 +169,7 @@ struct API {
     func updateUserInfo(name: String, avatar: Data?, requiredToken: String) async throws -> JSON {
         #if DEBUG
         if let scenario = ProcessInfo.processInfo.environment["INFOHUB_UI_TEST_RSS"],
-           ["success", "subscribe-error", "load-error", "empty", "feed"].contains(scenario) {
+           ["success", "subscribe-error", "load-error", "empty", "feed", "channel-error"].contains(scenario) {
             guard await Credential.shared.token == requiredToken else { throw CancellationError() }
             return try await RSSUITestAPI.shared.updateUserInfo(name: name, avatar: avatar, scenario: scenario)
         }
@@ -216,11 +220,18 @@ struct API {
 #if DEBUG
 private actor RSSUITestAPI {
     static let shared = RSSUITestAPI()
+    private var newsAttempts = 0
     private var resourceAttempts = 0
     private var recommendationAttempts = 0
     func request(_ path: String, scenario: String) async throws -> JSON {
         let response: String
         switch path {
+        case "normal-news" where scenario == "channel-error":
+            newsAttempts += 1
+            if newsAttempts == 1 { throw URLError(.notConnectedToInternet) }
+            response = #"{"sina":[{"title":"重试后加载成功","link":"https://example.org/story"}]}"#
+        case "rss-news" where scenario == "channel-error":
+            response = #"[{"rssUrl":"https://example.org/fixture.xml","error":true,"items":[]}]"#
         case "rss-recommendations":
             recommendationAttempts += 1
             if scenario == "load-error", recommendationAttempts == 1 { throw APIError.message("测试推荐加载失败") }

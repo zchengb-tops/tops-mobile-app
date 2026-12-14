@@ -376,7 +376,7 @@ struct ChannelFeed: View, Equatable {
                     }
                     if channel.code == "featured", !channel.isRSS {
                         OverviewEditorButton().glassSurface(in: Circle())
-                    } else if channel.isRSS {
+                    } else if channel.isRSS && !(store.hasFeedError(channel) && !hasSavedContent) {
                         Button {
                             let visibleItem = scrollController.visibleRSSItemID
                             rssViewMode = rssViewMode == "card" ? "list" : "card"
@@ -398,20 +398,43 @@ struct ChannelFeed: View, Equatable {
       }
     }
     @ViewBuilder private func feedContent(viewportSize: CGSize) -> some View {
+        // Reading clearance is for scrollable lists, not full-page error alignment.
+        let errorHeight = viewportSize.height - footerHeight - 2 * topInset
         if channel.code == "featured", !channel.isRSS {
-            FeaturedContent(settings: store.overviewSettings)
+            FeaturedContent(settings: store.overviewSettings, errorHeight: errorHeight)
         } else if channel.code == "github", !channel.isRSS {
-            GithubContent()
-        } else if channel.code == "artificialAnalysis", !channel.isRSS {
+            GithubContent(errorHeight: errorHeight)
+        } else if channel.code == Polymarket.code, !channel.isRSS {
+            PolymarketContent(feed: store.polymarket, width: viewportSize.width, errorHeight: errorHeight)
+        } else if channel.code == PreciousMetals.code, !channel.isRSS {
+            PreciousMetalsView(feed: store.metals,
+                               availableHeight: max(0, viewportSize.height - footerHeight - topInset),
+                               errorHeight: errorHeight)
+        } else if store.hasFeedError(channel) && !hasSavedContent {
+            ChannelErrorPage(height: errorHeight) { await store.refresh() }
+        } else {
+            if store.hasFeedError(channel) {
+                ChannelRetryButton(notice: "刷新失败，显示上次内容") { await store.refresh() }
+            }
+            loadedContent(viewportSize: viewportSize)
+        }
+    }
+
+    private var hasSavedContent: Bool {
+        if !channel.isRSS {
+            if channel.code == "artificialAnalysis" { return !store.analysis.models.isEmpty }
+            if channel.code == CodexRadar.code { return store.codexRadar != nil }
+        }
+        return !store.items(for: channel).isEmpty
+    }
+
+    @ViewBuilder private func loadedContent(viewportSize: CGSize) -> some View {
+        if channel.code == "artificialAnalysis", !channel.isRSS {
             AnalysisContent {
                 _ = scrollController.scrollToTop(animated: !reduceMotion)
             }
         } else if channel.code == CodexRadar.code, !channel.isRSS {
             CodexRadarContent()
-        } else if channel.code == Polymarket.code, !channel.isRSS {
-            PolymarketContent(feed: store.polymarket, width: viewportSize.width)
-        } else if channel.code == PreciousMetals.code, !channel.isRSS {
-            PreciousMetalsView(feed: store.metals, availableHeight: max(0, viewportSize.height - footerHeight - topInset))
         } else {
             if channel.code == "arena" {
                 VStack(alignment: .leading, spacing: 4) {
@@ -441,13 +464,6 @@ struct ChannelFeed: View, Equatable {
             let items = channel.code == "arena" ? feedItems.filter { $0.properties["section"].text == arenaSection } : feedItems
             if items.isEmpty {
                 if store.loading { ProgressView("正在汇集最新资讯…").frame(maxWidth: .infinity, minHeight: 300) }
-                else if channel.code == ApplePodcasts.code && !channel.isRSS {
-                    ContentUnavailableView {
-                        Label(store.channelErrors[ApplePodcasts.code] ?? "暂无单集", systemImage: "headphones")
-                    } actions: {
-                        Button("重新加载") { Task { await store.refresh() } }
-                    }
-                }
                 else { ContentUnavailableView("暂无资讯", systemImage: "newspaper", description: Text("下拉刷新，或选择其他频道")) }
             } else if channel.code == "stock" {
                 VStack(spacing: 0) {

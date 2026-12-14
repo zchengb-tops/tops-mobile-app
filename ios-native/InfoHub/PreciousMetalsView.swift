@@ -3,6 +3,7 @@ import SwiftUI
 struct PreciousMetalsView: View {
     let feed: MetalsFeed
     let availableHeight: CGFloat
+    let errorHeight: CGFloat
     @Environment(AppStore.self) private var store
     @Environment(\.colorScheme) private var scheme
     @Environment(\.scenePhase) private var scene
@@ -19,14 +20,18 @@ struct PreciousMetalsView: View {
         scene == .active && store.selectedChannel == PreciousMetals.code ? feed.period : nil
     }
     private var description: String {
-        if feed.failed && feed.snapshot != nil { return "刷新失败，显示上次报价" }
         if feed.snapshot?.showsPreviousSession == true { return "今日暂无报价，显示最近行情 · 北京时间" }
         return feed.period == .day ? "分时走势 · 北京时间" : "观察国际金价与国内金价走势"
     }
 
     var body: some View {
-        MetalPageLayout(height: availableHeight) { content }
-            .padding(.horizontal, 18)
+        Group {
+            if feed.snapshot == nil && feed.failed {
+                ChannelErrorPage(height: errorHeight) { await feed.refresh(using: store.api) }
+            } else {
+                MetalPageLayout(height: availableHeight) { content }.padding(.horizontal, 18)
+            }
+        }
             .monospacedDigit()
             .task(id: activePeriod) {
                 guard let activePeriod else { cursor = nil; return }
@@ -42,16 +47,13 @@ struct PreciousMetalsView: View {
         VStack(alignment: .leading, spacing: store.feedDensity.spacing(12)) {
             header.fixedSize(horizontal: false, vertical: true)
             if let snapshot = feed.snapshot {
+                if feed.failed {
+                    ChannelRetryButton(notice: "刷新失败，显示上次报价") { await feed.refresh(using: store.api) }
+                }
                 ratios(snapshot).fixedSize(horizontal: false, vertical: true)
                 ForEach(snapshot.markets, id: \.city) { market in
                     marketSection(market, snapshot: snapshot)
                 }
-            } else if feed.failed {
-                VStack(spacing: 10) {
-                    Text("金银价格暂时不可用").channelText(14).foregroundStyle(.secondary)
-                    Button("重试") { Task { await feed.refresh(using: store.api) } }
-                        .buttonStyle(.bordered).buttonBorderShape(.capsule)
-                }.frame(maxWidth: .infinity, minHeight: 200)
             } else {
                 ProgressView().frame(maxWidth: .infinity, minHeight: 200)
             }

@@ -3,6 +3,7 @@ import SwiftUI
 struct PolymarketContent: View {
     let feed: PolymarketFeed
     let width: CGFloat
+    let errorHeight: CGFloat
     @Environment(AppStore.self) private var store
     @Environment(\.colorScheme) private var scheme
 
@@ -15,32 +16,36 @@ struct PolymarketContent: View {
 
     var body: some View {
         let colors = MarketColors(scheme: scheme)
-        LazyVStack(alignment: .leading, spacing: 0) {
-            header(colors)
-            if feed.failure == .refresh {
-                retry
-            } else if !feed.loaded {
-                ProgressView().frame(maxWidth: .infinity, minHeight: 180)
-            } else if feed.events.isEmpty && feed.nextCursor == nil {
-                Text(feed.category == .all ? "暂无开放的预测事件" : "当前分类暂无热门事件")
-                    .channelText(14).foregroundStyle(colors.muted)
-                    .frame(maxWidth: .infinity, minHeight: 180)
-            }
-            ForEach(feed.events) { event in
-                MarketRow(event: event, colors: colors, width: width)
-                    .overlay(alignment: .top) {
-                        if event.id != feed.events.first?.id {
-                            Rectangle().fill(colors.divider).frame(height: 0.5)
+        if feed.failure == .refresh && feed.events.isEmpty {
+            ChannelErrorPage(height: errorHeight) { await feed.refresh() }
+        } else {
+            LazyVStack(alignment: .leading, spacing: 0) {
+                header(colors)
+                if feed.failure == .refresh {
+                    ChannelRetryButton(notice: "刷新失败，显示上次内容") { await feed.refresh() }
+                } else if !feed.loaded {
+                    ProgressView().frame(maxWidth: .infinity, minHeight: 180)
+                } else if feed.events.isEmpty && feed.nextCursor == nil {
+                    Text(feed.category == .all ? "暂无开放的预测事件" : "当前分类暂无热门事件")
+                        .channelText(14).foregroundStyle(colors.muted)
+                        .frame(maxWidth: .infinity, minHeight: 180)
+                }
+                ForEach(feed.events) { event in
+                    MarketRow(event: event, colors: colors, width: width)
+                        .overlay(alignment: .top) {
+                            if event.id != feed.events.first?.id {
+                                Rectangle().fill(colors.divider).frame(height: 0.5)
+                            }
                         }
-                    }
+                }
+                if feed.nextCursor != nil && feed.failure != .refresh {
+                    more
+                }
             }
-            if feed.nextCursor != nil && feed.failure != .refresh {
-                more
+            .padding(.horizontal, width < 375 ? 14 : 18)
+            .task(id: active ? feed.category : nil) {
+                if active && !feed.loaded && feed.failure == nil { await feed.refresh() }
             }
-        }
-        .padding(.horizontal, width < 375 ? 14 : 18)
-        .task(id: active ? feed.category : nil) {
-            if active && !feed.loaded && feed.failure == nil { await feed.refresh() }
         }
     }
 
@@ -100,17 +105,6 @@ struct PolymarketContent: View {
         formatter.dateFormat = "HH:mm"
         return formatter
     }()
-
-    private var retry: some View {
-        Button {
-            Task { await feed.refresh() }
-        } label: {
-            Label(feed.events.isEmpty ? "预测事件暂时不可用，点击重试" : "更新失败，显示上次数据，点击重试",
-                  systemImage: "arrow.clockwise")
-                .channelText(13).foregroundStyle(.secondary).frame(maxWidth: .infinity, minHeight: 56)
-        }
-        .buttonStyle(.plain)
-    }
 
     private var more: some View {
         Button {

@@ -27,6 +27,10 @@ enum FeedDensity: String, CaseIterable, Identifiable {
     @ObservationIgnored private var rssItems: [String: [NewsItem]] = [:]
     var loading = false
     var channelErrors: [String: String] = [:]
+    private(set) var failedGithubPeriods = Set<GithubPeriod>()
+    private(set) var catalogFailed = false
+    private var failedRSS = Set<String>()
+    @ObservationIgnored private var rssRequestID = 0
     var error: String?
     var message: String?
     var update: JSON?
@@ -70,6 +74,12 @@ enum FeedDensity: String, CaseIterable, Identifiable {
         self.api = api
         polymarket = PolymarketFeed(api: api)
         overview = OverviewPreferences(defaults: overviewDefaults)
+        #if DEBUG
+        if Self.usesErrorFixture {
+            channels = Self.errorFixtureChannels
+            return
+        }
+        #endif
         if let data = UserDefaults.standard.data(forKey: "native.channels"), let raw = try? JSONDecoder().decode([JSON].self, from: data) { channels = raw.map(Channel.init) }
         if let data = try? Data(contentsOf: cacheURL), let cached = try? JSONDecoder().decode(JSON.self, from: data) {
             news = cached["news"]; rss = cached["rss"]
@@ -90,32 +100,43 @@ enum FeedDensity: String, CaseIterable, Identifiable {
     }
     func start() async {
         if loggedIn { refreshUserInfo() }
+        await refresh(loadCatalog: true)
+        await checkUpdate(silent: true)
+    }
+
+    private func refreshCatalog() async {
         do {
             let defaults = try await api.request("news-channels/default", query: [
                 URLQueryItem(name: "supportsPolymarket", value: "true"),
                 URLQueryItem(name: "supportsPreciousMetals", value: "true")
             ]).array.map(Channel.init)
+            guard !Task.isCancelled else { return }
+            catalogFailed = false
             channels = Channel.mobileCatalog(existing: channels, remote: defaults)
+            #if DEBUG
+            if Self.usesErrorFixture { return }
+            #endif
             persistChannels()
         } catch {
+            guard !Task.isCancelled else { return }
             channels = Channel.mobileCatalog(existing: channels, remote: [])
-            self.error = error.localizedDescription
+            catalogFailed = true
         }
-        await refresh()
-        await checkUpdate(silent: true)
     }
-    func refreshOverview() async {
-        let sources = overviewSettings.marketPreviews(in: channels)
+    func refreshOverview(settings: OverviewSettings? = nil) async {
+        let sources = (settings ?? overviewSettings).marketPreviews(in: channels)
         async let markets: Void = overviewMarkets.load(sources, using: api, refresh: true)
         await refresh()
         await markets
     }
 
-    func refresh() async {
+    func refresh(loadCatalog: Bool = false) async {
         guard !loading else { return }
         loading = true
         defer { loading = false }
-        async let normal = fetchNews("normal-news")
+        if loadCatalog || catalogFailed { await refreshCatalog() }
+        guard !Task.isCancelled else { return }
+        async let normal = fetchNews("normal-news", query: [URLQueryItem(name: "omitFailedChannels", value: "true")])
         async let github = fetchNews("news/github")
         async let analysis = fetchNews("news/artificial-analysis")
         let hasApplePodcasts = channels.contains { !$0.isRSS && $0.code == ApplePodcasts.code }
@@ -123,15 +144,17 @@ enum FeedDensity: String, CaseIterable, Identifiable {
         let hasCodexRadar = channels.contains { !$0.isRSS && $0.code == CodexRadar.code }
         async let radar: Result<JSON, Error>? = hasCodexRadar ? fetchNews(CodexRadar.path) : nil
         let results = await (normal, github, analysis)
-        if case .success(let payload) = results.0 {
-            // Special channels use separate endpoints and keep their last good payload on failure.
-            news = .object(news.object.merging(payload.object) { _, updated in updated })
-        } else if case .failure(let failure) = results.0 { error = failure.localizedDescription }
+        guard !Task.isCancelled else { return }
+        applyNormalNewsResult(results.0)
         applyChannelResult(results.1, code: "github")
         applyChannelResult(results.2, code: "artificialAnalysis")
-        if let podcastResult = await podcasts { applyChannelResult(podcastResult, code: ApplePodcasts.code) }
-        if let radarResult = await radar { applyChannelResult(radarResult, code: CodexRadar.code) }
+        if let podcastResult = await podcasts, !Task.isCancelled { applyChannelResult(podcastResult, code: ApplePodcasts.code) }
+        if let radarResult = await radar, !Task.isCancelled { applyChannelResult(radarResult, code: CodexRadar.code) }
+        guard !Task.isCancelled else { return }
         await refreshRSS()
+        #if DEBUG
+        if Self.usesErrorFixture { return }
+        #endif
         do {
             try await Self.writeCache(.object(["news": news, "rss": rss]), to: cacheURL)
         } catch { self.error = error.localizedDescription }
@@ -140,9 +163,39 @@ enum FeedDensity: String, CaseIterable, Identifiable {
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         try JSONEncoder().encode(payload).write(to: url, options: .atomic)
     }
-    private func fetchNews(_ path: String) async -> Result<JSON, Error> {
-        do { return .success(try await api.request(path)) } catch { return .failure(error) }
+    private func fetchNews(_ path: String, query: [URLQueryItem] = []) async -> Result<JSON, Error> {
+        do { return .success(try await api.request(path, query: query)) } catch { return .failure(error) }
     }
+    func hasFeedError(_ channel: Channel) -> Bool {
+        if channel.isRSS {
+            return failedRSS.contains(channel.rssURL) || rss[channel.rssURL]["error"].flag
+        }
+        return channelErrors[channel.code] != nil
+    }
+
+    private static func isFeedList(_ payload: JSON) -> Bool {
+        guard case .array(let items) = payload else { return false }
+        // An empty list is a valid response. A list of invalid rows is not.
+        return items.allSatisfy { !$0.object.isEmpty }
+    }
+
+    func applyNormalNewsResult(_ result: Result<JSON, Error>) {
+        // The batch endpoint does not own the individually fetched boards.
+        let codes = Channel.codes.subtracting(["featured", "github", "artificialAnalysis",
+            ApplePodcasts.code, CodexRadar.code, Polymarket.code, PreciousMetals.code])
+        let payload = try? result.get()
+        var updated = news.object
+        for code in codes {
+            guard let value = payload?[code], Self.isFeedList(value) else {
+                channelErrors[code] = "频道暂时不可用"
+                continue
+            }
+            updated[code] = value
+            channelErrors[code] = nil
+        }
+        news = .object(updated)
+    }
+
     func applyChannelResult(_ result: Result<JSON, Error>, code: String) {
         do {
             let payload = try result.get()
@@ -155,6 +208,7 @@ enum FeedDensity: String, CaseIterable, Identifiable {
                 }
                 guard valid else { throw APIError.message("GitHub 榜单暂时不可用，下拉重试") }
                 let failed = GithubPeriod.allCases.filter { $0.items(in: payload).isEmpty }
+                failedGithubPeriods = Set(failed)
                 channelErrors[code] = failed.isEmpty ? nil : failed.map(\.title).joined(separator: "、") + "更新失败，保留上次内容"
             } else if code == ApplePodcasts.code {
                 guard !ApplePodcasts.episodes(in: payload).isEmpty else {
@@ -168,21 +222,42 @@ enum FeedDensity: String, CaseIterable, Identifiable {
                 news[code] = payload; channelErrors[code] = nil
             } else {
                 let charts = AnalysisChart.charts(in: payload)
-                guard !charts.isEmpty else { throw APIError.message("AI Analysis 榜单暂时不可用，下拉重试") }
-                analysis = AnalysisBenchmark(charts: charts)
+                let benchmark = AnalysisBenchmark(charts: charts)
+                guard !benchmark.models.isEmpty else { throw APIError.message("AI Analysis 榜单暂时不可用") }
+                analysis = benchmark
                 news[code] = payload; channelErrors[code] = nil
             }
-        } catch { channelErrors[code] = error.localizedDescription }
+        } catch {
+            if code == "github" { failedGithubPeriods = Set(GithubPeriod.allCases) }
+            channelErrors[code] = error.localizedDescription
+        }
     }
+
     func refreshRSS() async {
-        let urls = enabledChannels.filter(\.isRSS).map { JSON.string($0.rssURL) }
-        guard !urls.isEmpty else { return }
+        rssRequestID += 1
+        let requestID = rssRequestID
+        let urls = enabledChannels.filter(\.isRSS).map(\.rssURL)
+        guard !urls.isEmpty else { failedRSS.removeAll(); return }
+        let response: JSON?
         do {
-            let result = try await api.request("rss-news", body: .object(["rssUrls": .array(urls)]))
-            var updated = rss.object
-            for feed in result.array { updated[feed["rssUrl"].text] = feed }
-            rss = .object(updated)
-        } catch { self.error = error.localizedDescription }
+            response = try await api.request("rss-news", body: .object(["rssUrls": .array(urls.map(JSON.string))]))
+        } catch { response = nil }
+        guard requestID == rssRequestID, !Task.isCancelled else { return }
+        applyRSSResponse(response, requested: Set(urls))
+    }
+
+    func applyRSSResponse(_ response: JSON?, requested: Set<String>) {
+        // A missing feed or an explicit provider error must not overwrite saved articles.
+        var failures = requested
+        var updated = rss.object
+        for feed in response?.array ?? [] {
+            let url = feed["rssUrl"].text
+            guard requested.contains(url), !feed["error"].flag, Self.isFeedList(feed["items"]) else { continue }
+            updated[url] = feed
+            failures.remove(url)
+        }
+        failedRSS = failures
+        rss = .object(updated)
     }
     func items(for channel: Channel) -> [NewsItem] {
         // Read the observable payload even on a hit, so mounted feeds still react to refreshes.
@@ -451,3 +526,25 @@ enum FeedDensity: String, CaseIterable, Identifiable {
         }
     }
 }
+
+
+#if DEBUG
+private extension AppStore {
+    static let usesErrorFixture = ProcessInfo.processInfo.environment["INFOHUB_UI_TEST_RSS"] == "channel-error"
+    static var errorFixtureChannels: [Channel] {
+        let tabs = [("featured", "总览"), ("zhihu", "知乎"), ("sspai", "少数派"),
+                    ("36kr", "36 氪"), ("nnGroup", "NN/g"), ("history", "历史上的今天"),
+                    ("arena", "Arena"), ("tiobe", "TIOBE"), ("github", "GitHub"),
+                    ("artificialAnalysis", "AI Analysis"), ("codexRadar", "Codex Radar"),
+                    ("stock", "实时沪深"), ("polymarket", "Polymarket"), ("preciousMetals", "金银走势"),
+                    ("applePodcasts", "Apple Podcasts"), ("xiaoyuzhou", "小宇宙 FM"),
+                    ("bilibili", "哔哩哔哩"), ("doubanMovie", "豆瓣电影"), ("sina", "微博")]
+        var channels = tabs.map { code, title in
+            Channel(.object(["channelCode": .string(code), "title": .string(title), "enable": .bool(true)]))
+        }
+        channels.insert(Channel(.object(["id": .string("fixture-rss"), "title": .string("RSS"),
+            "isRss": .bool(true), "enable": .bool(true), "rssUrl": .string("https://example.org/fixture.xml")])), at: 1)
+        return channels
+    }
+}
+#endif

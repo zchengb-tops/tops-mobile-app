@@ -13,10 +13,6 @@ struct CodexRadarContent: View {
         LazyVStack(alignment: .leading, spacing: 0) {
             heading
             if let radar = store.codexRadar {
-                if store.channelErrors[CodexRadar.code] != nil {
-                    Text("更新失败，显示上次数据").channelText(12).foregroundStyle(.secondary)
-                        .padding(.top, 4)
-                }
                 let families = RadarFamily.assign(to: radar.models)
                 effortHeader(radar.efforts)
                 ForEach(radar.models) { model in
@@ -27,11 +23,7 @@ struct CodexRadarContent: View {
             } else if store.loading {
                 ProgressView("正在同步榜单…").frame(maxWidth: .infinity, minHeight: 180)
             } else {
-                ContentUnavailableView {
-                    Label("Codex Radar 榜单暂时不可用", systemImage: "chart.bar")
-                } actions: {
-                    Button("重新加载") { Task { await store.refresh() } }
-                }
+                ContentUnavailableView("暂无榜单", systemImage: "chart.bar")
             }
         }.padding(.horizontal, 16).padding(.top, store.feedDensity.spacing(8))
     }

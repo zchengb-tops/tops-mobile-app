@@ -1,10 +1,22 @@
 import SwiftUI
 
 struct GithubContent: View {
+    let errorHeight: CGFloat
     @Environment(AppStore.self) private var store
     @Environment(\.dynamicTypeSize) private var typeSize
     @State private var period = GithubPeriod.daily
     var body: some View {
+        let allPeriodsUnavailable = GithubPeriod.allCases.allSatisfy {
+            store.failedGithubPeriods.contains($0) && $0.items(in: store.news["github"]).isEmpty
+        }
+        if allPeriodsUnavailable {
+            ChannelErrorPage(height: errorHeight) { await store.refresh() }
+        } else {
+            periodContent
+        }
+    }
+
+    private var periodContent: some View {
         VStack(alignment: .leading, spacing: store.feedDensity.spacing(20)) {
             VStack(alignment: .leading, spacing: 4) {
                 if typeSize.isAccessibilitySize {
@@ -18,11 +30,18 @@ struct GithubContent: View {
                 Text("发现近期热门的开源项目").font(.footnote).foregroundStyle(.secondary)
                     .offset(y: typeSize.isAccessibilitySize ? -6 : -12)
             }
-            if let error = store.channelErrors["github"] { Text(error).font(.footnote).foregroundStyle(.secondary) }
             let items = period.items(in: store.news["github"])
-            if items.isEmpty {
-                ChannelDataState(loading: store.loading, message: store.news["github"][period.rawValue]["errorMessage"].text)
+            let failed = store.failedGithubPeriods.contains(period)
+            if failed && items.isEmpty {
+                ChannelErrorPage(height: errorHeight - 96) {
+                    await store.refresh()
+                }
+            } else if items.isEmpty {
+                ChannelDataState(loading: store.loading)
             } else {
+                if failed {
+                    ChannelRetryButton(notice: "刷新失败，显示上次内容") { await store.refresh() }
+                }
                 LazyVStack(spacing: 0) { rows(items) }
             }
         }.padding(.horizontal, 20).padding(.top, store.feedDensity.spacing(16))
@@ -155,7 +174,6 @@ struct AnalysisContent: View {
                         .frame(width: 36, height: 36).accessibilityHidden(true)
                 }.frame(minHeight: 44).contentShape(Rectangle())
             }.foregroundStyle(.primary).accessibilityIdentifier("analysis-heading")
-            if let error = store.channelErrors["artificialAnalysis"] { Text(error).font(.footnote).foregroundStyle(.secondary) }
             if store.analysis.models.isEmpty {
                 ChannelDataState(loading: store.loading)
             } else {
@@ -260,10 +278,9 @@ func analysisColor(_ source: String) -> Color {
 
 private struct ChannelDataState: View {
     var loading: Bool
-    var message = ""
     var body: some View {
         if loading { ProgressView("正在同步榜单…").frame(maxWidth: .infinity, minHeight: 180) }
-        else { ContentUnavailableView("暂无榜单", systemImage: "chart.bar", description: Text(message.isEmpty ? "下拉刷新后重试" : message)) }
+        else { ContentUnavailableView("暂无榜单", systemImage: "chart.bar", description: Text("下拉刷新后重试")) }
     }
 }
 
@@ -271,6 +288,7 @@ struct FeaturedContent: View {
     @Environment(AppStore.self) private var store
     let settings: OverviewSettings
     var isPreview = false
+    var errorHeight: CGFloat = 360
 
     private var density: FeedDensity { store.feedDensity }
 
@@ -288,7 +306,13 @@ struct FeaturedContent: View {
                 return feeds.isEmpty ? nil : Group(id: section, subscriptions: feeds)
             }
             let channels = sources.filter { channel in
-                if channel.code == PreciousMetals.code || channel.code == Polymarket.code { return true }
+                let markets = store.overviewMarkets
+                if channel.code == PreciousMetals.code {
+                    return markets.quotes != nil || !markets.failures.contains(channel.code)
+                }
+                if channel.code == Polymarket.code {
+                    return markets.events != nil || !markets.failures.contains(channel.code)
+                }
                 if channel.code == CodexRadar.code { return store.codexRadar != nil }
                 if channel.code == "artificialAnalysis" { return store.analysis.intelligence != nil }
                 return !items(for: channel).isEmpty
@@ -307,14 +331,31 @@ struct FeaturedContent: View {
 
     @ViewBuilder private var sections: some View {
         let groups = visibleGroups
+        let failed = store.catalogFailed || settings.order.contains { section in
+            settings.visibleChannels(in: section, catalog: store.channels).contains { channel in
+                if !channel.isRSS {
+                    if channel.code == "github" { return store.failedGithubPeriods.contains(.daily) }
+                    if store.overviewMarkets.failures.contains(channel.code) { return true }
+                }
+                return store.hasFeedError(channel)
+            }
+        }
         if groups.isEmpty {
-            if store.loading {
+            if failed {
+                ChannelErrorPage(height: errorHeight) {
+                    await store.refreshOverview(settings: settings)
+                }
+            } else if store.loading {
                 ProgressView("正在汇集资讯…").frame(maxWidth: .infinity, minHeight: 240)
             } else {
                 ContentUnavailableView("暂无资讯", systemImage: "newspaper", description: Text("下拉刷新或调整总览频道"))
             }
         } else {
             LazyVStack(alignment: .leading, spacing: 0) {
+                if failed {
+                    ChannelRetryButton(notice: "部分频道更新失败") { await store.refreshOverview(settings: settings) }
+                        .padding(.horizontal, 20)
+                }
                 ForEach(groups) { group in
                     let groupInset: CGFloat = settings.showSectionTitles || group.id == groups.first?.id ? 0 : density.spacing(24)
                     if settings.showSectionTitles {
@@ -387,15 +428,6 @@ struct FeaturedContent: View {
     }
     @ViewBuilder private func marketPreview(_ code: String) -> some View {
         let markets = store.overviewMarkets
-        let failed = markets.failures.contains(code)
-        if failed {
-            Button {
-                Task { await markets.load([code], using: store.api, refresh: true) }
-            } label: {
-                Label("刷新失败，点按重试", systemImage: "arrow.clockwise")
-                    .font(.footnote).foregroundStyle(.secondary).frame(minHeight: 44)
-            }.buttonStyle(.plain)
-        }
         if code == PreciousMetals.code, let quotes = markets.quotes {
             MetalQuoteSummary(quotes: quotes)
         } else if code == Polymarket.code, let events = markets.events {
@@ -404,7 +436,7 @@ struct FeaturedContent: View {
             } else {
                 PolymarketSummary(events: events)
             }
-        } else if !failed {
+        } else {
             ProgressView().frame(maxWidth: .infinity, minHeight: 64)
         }
     }

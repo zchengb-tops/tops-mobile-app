@@ -1651,6 +1651,40 @@ final class NavigationTests: XCTestCase {
         capture(app, "Login-six-digits-edited")
         app.buttons["login-close"].tap()
     }
+    func testChannelErrorAndRetry() {
+        let app = XCUIApplication()
+        app.launchEnvironment["INFOHUB_UI_TEST_RSS"] = "channel-error"
+        app.launchEnvironment["INFOHUB_TEST_FAKE_CREDENTIALS"] = "1"
+        app.launchArguments = ["-native.selectedChannel", "featured", "-native.syncEnabled", "NO",
+                               "-native.lastPodcast", "{}", "-native.appearance", "light",
+                               "-native.overview.owner", "fixture-\(UUID().uuidString)"]
+        app.launch()
+        let tabs = ["featured", "fixture-rss", "zhihu", "sspai", "36kr", "nnGroup", "history", "arena",
+                    "tiobe", "github", "artificialAnalysis", "codexRadar", "stock", "polymarket", "preciousMetals",
+                    "applePodcasts", "xiaoyuzhou", "bilibili", "doubanMovie", "sina"]
+        var centerY: CGFloat?
+        for code in tabs {
+            if code != tabs.first { swipeChannel(app, left: true) }
+            let feed = app.scrollViews["feed-\(code)"].firstMatch
+            let retry = feed.buttons["channel-retry"].firstMatch
+            waitUntilHittable(retry)
+            XCTAssertTrue(retry.label.contains("Oops, 加载失败"), code)
+            if let centerY {
+                XCTAssertEqual(retry.frame.midY, centerY, accuracy: 2, code)
+            } else {
+                centerY = retry.frame.midY
+            }
+            if ["featured", "fixture-rss", "github", "polymarket", "preciousMetals", "sina"].contains(code) {
+                capture(app, "Centered-error-\(code)")
+            }
+            XCTAssertFalse(app.alerts.firstMatch.exists, code)
+        }
+        let retry = app.scrollViews["feed-sina"].buttons["channel-retry"].firstMatch
+        retry.tap()
+        waitUntilHittable(app.staticTexts["sina-title-0"].firstMatch)
+        XCTAssertFalse(retry.exists)
+    }
+
     func testWeiboLongHeadlineStaysOnOneLine() {
         let app = XCUIApplication()
         app.launchEnvironment["INFOHUB_UI_TEST_RSS"] = "success"
