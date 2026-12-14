@@ -18,17 +18,15 @@ struct GithubContent: View {
 
     private var periodContent: some View {
         VStack(alignment: .leading, spacing: store.feedDensity.spacing(20)) {
-            VStack(alignment: .leading, spacing: 4) {
-                if typeSize.isAccessibilitySize {
-                    VStack(alignment: .leading, spacing: 8) { heading; periodPicker }
-                } else {
-                    ViewThatFits(in: .horizontal) {
-                        HStack(spacing: 12) { heading; Spacer(minLength: 0); periodPicker.frame(width: 160) }
-                        VStack(alignment: .leading, spacing: 8) { heading; periodPicker }
+            ViewThatFits(in: .horizontal) {
+                if !typeSize.isAccessibilitySize {
+                    HStack(alignment: .top, spacing: 12) {
+                        heading
+                        Spacer(minLength: 0)
+                        periodPicker.frame(width: 160)
                     }
                 }
-                Text("发现近期热门的开源项目").font(.footnote).foregroundStyle(.secondary)
-                    .offset(y: typeSize.isAccessibilitySize ? -6 : -12)
+                VStack(alignment: .leading, spacing: 0) { heading; periodPicker }
             }
             let items = period.items(in: store.news["github"])
             let failed = store.failedGithubPeriods.contains(period)
@@ -53,10 +51,14 @@ struct GithubContent: View {
         }
     }
     private var heading: some View {
-        Link("GitHub Trending", destination: URL(string: "https://github.com/trending")!)
-            .font(.title3.weight(.semibold)).tracking(-0.5).foregroundStyle(.primary)
-            .fixedSize(horizontal: !typeSize.isAccessibilitySize, vertical: true).frame(minHeight: 44)
-            .accessibilityAddTraits(.isHeader).accessibilityIdentifier("github-heading").offset(y: -6)
+        VStack(alignment: .leading, spacing: 4) {
+            Link("GitHub Trending", destination: URL(string: "https://github.com/trending")!)
+                .channelHeading().foregroundStyle(.primary)
+                .fixedSize(horizontal: !typeSize.isAccessibilitySize, vertical: true).frame(minHeight: 44)
+                .accessibilityIdentifier("github-heading").offset(y: -6)
+            Text("发现近期热门的开源项目").channelText(12).foregroundStyle(.secondary)
+                .offset(y: typeSize.isAccessibilitySize ? -6 : -12)
+        }
     }
     private var periodPicker: some View {
         Picker("榜单周期", selection: $period) {
@@ -164,7 +166,7 @@ struct AnalysisContent: View {
             Link(destination: URL(string: "https://artificialanalysis.ai/")!) {
                 HStack(spacing: 10) {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("AI Model Benchmark").channelText(20, weight: .semibold).accessibilityAddTraits(.isHeader)
+                        Text("AI Model Benchmark").channelHeading()
                         Text("来自 Artificial Analysis · 智能、速度与成本").channelText(12).foregroundStyle(.secondary)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)

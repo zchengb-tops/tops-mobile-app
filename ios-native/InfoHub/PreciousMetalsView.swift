@@ -46,11 +46,8 @@ struct PreciousMetalsView: View {
     private var content: some View {
         VStack(alignment: .leading, spacing: store.feedDensity.spacing(12)) {
             header.fixedSize(horizontal: false, vertical: true)
+                .padding(.top, store.feedDensity.spacing(8))
             if let snapshot = feed.snapshot {
-                if feed.failed {
-                    ChannelRetryButton(notice: "刷新失败，显示上次报价") { await feed.refresh(using: store.api) }
-                }
-                ratios(snapshot).fixedSize(horizontal: false, vertical: true)
                 ForEach(snapshot.markets, id: \.city) { market in
                     marketSection(market, snapshot: snapshot)
                 }
@@ -61,40 +58,50 @@ struct PreciousMetalsView: View {
     }
 
     private var header: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 10) {
-                Capsule().fill(colors.gold).frame(width: 3, height: 21 * store.readingScale)
-                Text("Gold & Silver").channelText(24, family: "MartinaPlantijn-Light")
-                    .tracking(-0.6).accessibilityAddTraits(.isHeader)
-                Spacer(minLength: 0)
+        VStack(alignment: .leading, spacing: 0) {
+            MarketChannelHeader(title: "Gold & Silver", subtitle: description, fetchedAt: feed.snapshot?.fetchedAt,
+                                accent: colors.gold, muted: colors.muted) {
                 ForEach(PreciousMetals.Metal.allCases, id: \.self) { metal in
                     HStack(spacing: 4) {
                         Capsule().fill(colors.tone(metal)).frame(width: 13, height: 3)
                         Text(metal.name).channelText(12)
                     }.fixedSize()
                 }
-            }.lineLimit(1).minimumScaleFactor(0.72)
-            Text(description).channelText(12).foregroundStyle(colors.muted).padding(.leading, 13)
-            HStack(spacing: 0) {
-                ForEach(MetalPeriod.allCases, id: \.self) { period in
-                    let selected = feed.period == period
-                    Button {
-                        cursor = nil
-                        feed.period = period
-                    } label: {
-                        Text(period.rawValue).channelText(13, weight: .semibold)
-                            .foregroundStyle(selected ? colors.onSelection : colors.muted)
-                            .frame(maxWidth: .infinity, minHeight: 32)
-                            .background { if selected { Capsule().fill(colors.selection) } }
-                            .frame(minHeight: 44).contentShape(Rectangle())
-                    }.accessibilityIdentifier("metals-\(period.rawValue)")
-                        .accessibilityAddTraits(selected ? .isSelected : [])
-                }
             }
-            .padding(.horizontal, 4)
-            .background { Capsule().fill(Color(uiColor: .secondarySystemBackground)).frame(height: 40) }
-            .buttonStyle(.plain)
+            .accessibilityElement(children: .combine)
+            .accessibilityIdentifier("metals-header")
+            periodSelector
+            if let snapshot = feed.snapshot {
+                if feed.failed {
+                    ChannelRetryButton(notice: "刷新失败，显示上次报价") { await feed.refresh(using: store.api) }
+                }
+                ratios(snapshot)
+            }
         }
+    }
+
+    private var periodSelector: some View {
+        HStack(spacing: 0) {
+            ForEach(MetalPeriod.allCases, id: \.self) { period in
+                let selected = feed.period == period
+                Button {
+                    cursor = nil
+                    feed.period = period
+                } label: {
+                    Text(period.rawValue).channelText(12, weight: .semibold)
+                        .foregroundStyle(selected ? colors.onSelection : colors.muted)
+                        .frame(maxWidth: .infinity, minHeight: 26)
+                        .background { if selected { Capsule().fill(colors.selection) } }
+                        .frame(minHeight: 44).contentShape(Rectangle())
+                }.accessibilityIdentifier("metals-\(period.rawValue)")
+                    .accessibilityAddTraits(selected ? .isSelected : [])
+            }
+        }
+        .padding(.horizontal, 3)
+        .background { Capsule().fill(Color(uiColor: .secondarySystemBackground)).frame(height: 32) }
+        .buttonStyle(.plain)
+        // Balance the inset inside the ratio row's 44 pt tap target.
+        .padding(.top, store.feedDensity == .compact ? 12 : 14)
     }
 
     private func tick(_ market: PreciousMetals.Market, in snapshot: PreciousMetals) -> PreciousMetals.Tick? {
@@ -122,7 +129,7 @@ struct PreciousMetalsView: View {
             .frame(minHeight: 44).contentShape(Rectangle())
         }
         .buttonStyle(.plain).accessibilityIdentifier("metals-ratios")
-        .padding(.vertical, -9)
+        .padding(.bottom, -9)
         .popover(isPresented: $showHelp) {
             VStack(alignment: .leading, spacing: 6) {
                 Text("金银比 = 金价 ÷ 银价").font(.headline)

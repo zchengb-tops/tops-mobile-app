@@ -1316,6 +1316,21 @@ final class ContractTests: XCTestCase {
         XCTAssertThrowsError(try PreciousMetals.snapshots(.object([:]), for: .month))
     }
 
+    func testMetalsUseLatestFetchTimeOnlyFromDisplayedSeries() throws {
+        var payload = try JSONDecoder().decode(JSON.self, from: Data(#"""
+        {
+          "goldUsdOz":{"fetchedAt":"2026-12-14T07:29:01Z","prices":{"2026-12-10":11,"2026-12-11":12}},
+          "silverUsdOz":{"fetchedAt":"2026-12-14T07:31:02.345Z","prices":{"2026-08-10":1,"2026-08-11":2}},
+          "goldCnyGram":{"fetchedAt":"2026-12-14T07:40:00Z","prices":{}}
+        }
+        """#.utf8))
+        let ranges = try PreciousMetals.snapshots(payload, for: .month)
+        XCTAssertEqual(ranges[.month]?.fetchedAt, newsDate("2026-12-14T07:29:01Z"))
+        XCTAssertEqual(ranges[.year]?.fetchedAt, newsDate("2026-12-14T07:31:02.345Z"))
+        payload["goldUsdOz"]["fetchedAt"] = .string("invalid")
+        XCTAssertNil(try PreciousMetals.snapshots(payload, for: .month)[.month]?.fetchedAt)
+    }
+
     func testMetalsRejectUnplottablePercentages() {
         let payload = JSON.object(["goldUsdOz": .object(["prices": .object([
             "2026-12-10": .number(1e-200), "2026-12-11": .number(1e200)
@@ -1332,8 +1347,11 @@ final class ContractTests: XCTestCase {
           "silverCnyGram":{"symbol":"Ag(T+D)","prices":{"2026-12-12T00:00":10.343}}
         }}
         """#.utf8))
+        payload["series"]["goldUsdOz"]["fetchedAt"] = .string("2026-12-14T07:35:00Z")
+        payload["series"]["goldCnyGram"]["fetchedAt"] = .string("2026-12-14T07:44:00Z")
         let day = try XCTUnwrap(PreciousMetals.snapshots(payload, for: .day)[.day])
         XCTAssertTrue(day.showsPreviousSession)
+        XCTAssertEqual(day.fetchedAt, newsDate("2026-12-14T07:35:00Z"))
         XCTAssertEqual(day.timeline.count, 3)
         XCTAssertEqual(day.markets[0].latest?.display, "12/12 01:00")
         XCTAssertEqual(day.markets[1].latest?.display, "12/12 00:00")

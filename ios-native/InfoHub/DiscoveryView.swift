@@ -550,6 +550,60 @@ func rssItemsShareDay(_ items: [NewsItem]) -> Bool {
     return dates.count == items.count && dates.first.map { first in dates.allSatisfy { Calendar.current.isDate($0, inSameDayAs: first) } } == true
 }
 
+struct MarketChannelHeader<Legend: View>: View {
+    let title: String
+    let subtitle: String
+    let fetchedAt: Date?
+    let accent: Color
+    let muted: Color
+    var centersUpdateTime = false
+    @ViewBuilder let legend: () -> Legend
+    @Environment(AppStore.self) private var store
+
+    var body: some View {
+        HStack(alignment: .center, spacing: 8) {
+            heading
+            if centersUpdateTime { updateTime }
+        }
+        .frame(minHeight: 44, alignment: .topLeading)
+    }
+
+    private var heading: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            HStack(spacing: 8) {
+                Capsule().fill(accent).frame(width: 3, height: 19 * store.readingScale)
+                Text(title).channelHeading().lineLimit(1).minimumScaleFactor(0.75)
+                Spacer(minLength: 0)
+                if !centersUpdateTime { updateTime }
+            }
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text(subtitle).channelText(12).foregroundStyle(muted)
+                    .fixedSize(horizontal: false, vertical: true)
+                if !centersUpdateTime {
+                    Spacer(minLength: 0)
+                    legend()
+                }
+            }
+            .padding(.leading, 11)
+        }
+    }
+
+    @ViewBuilder private var updateTime: some View {
+        if let fetchedAt {
+            Text("\(marketUpdateTime.string(from: fetchedAt)) 更新")
+                .channelText(11).monospacedDigit().fixedSize().foregroundStyle(muted)
+        }
+    }
+}
+
+private let marketUpdateTime: DateFormatter = {
+    let formatter = DateFormatter()
+    formatter.locale = Locale(identifier: "en_US_POSIX")
+    formatter.timeZone = TimeZone(identifier: "Asia/Shanghai")
+    formatter.dateFormat = "MM/dd HH:mm"
+    return formatter
+}()
+
 // Use the app's fixed text baseline with the original reading-size multipliers.
 private struct ChannelTextStyle: ViewModifier {
     @Environment(AppStore.self) private var store
@@ -580,6 +634,12 @@ private struct PodcastMetadataLabelStyle: LabelStyle {
 }
 
 extension View {
+    func channelHeading() -> some View {
+        channelText(20, weight: .semibold)
+            .tracking(-0.5)
+            .accessibilityAddTraits(.isHeader)
+    }
+
     func channelText(_ size: CGFloat, weight: Font.Weight = .regular, lineHeight: CGFloat? = nil, family: String? = nil) -> some View {
         modifier(ChannelTextStyle(size, weight: weight, lineHeight: lineHeight, family: family))
     }

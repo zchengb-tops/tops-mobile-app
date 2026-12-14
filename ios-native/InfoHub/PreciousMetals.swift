@@ -64,6 +64,7 @@ struct PreciousMetals {
     }
 
     private struct History {
+        let fetchedAt: Date?
         let metal: Metal
         let source: URL?
         let quotes: [Quote]
@@ -160,6 +161,7 @@ struct PreciousMetals {
     let markets: [Market]
     let timeline: [Tick]
     let showsPreviousSession: Bool
+    let fetchedAt: Date?
 
     func x(_ tick: Tick) -> Double {
         guard let start = timeline.first, let end = timeline.last, end != start else { return 0.5 }
@@ -205,7 +207,7 @@ struct PreciousMetals {
             let key = metal.rawValue + (city == .london ? "UsdOz" : "CnyGram")
             let symbol = city == .london ? (metal == .gold ? "XAU" : "XAG") : (metal == .gold ? "Au(T+D)" : "Ag(T+D)")
             let entry = data[key]
-            let empty = History(metal: metal, source: nil, quotes: [])
+            let empty = History(fetchedAt: nil, metal: metal, source: nil, quotes: [])
             guard !intraday || entry["symbol"].text == symbol else { return empty }
             var quotes = [Quote]()
             for (stamp, raw) in entry["prices"].object {
@@ -225,7 +227,8 @@ struct PreciousMetals {
             quotes.sort { $0.tick.seconds < $1.tick.seconds }
             let link = entry["sourceUrl"].text
             let trusted = link.hasPrefix("https://finance.sina.com.cn/") || link.hasPrefix("https://www.sge.com.cn/")
-            return History(metal: metal, source: trusted ? webURL(link) : nil, quotes: quotes)
+            return History(fetchedAt: newsDate(entry["fetchedAt"].text), metal: metal,
+                           source: trusted ? webURL(link) : nil, quotes: quotes)
         }
 
         var histories = [City: [History]]()
@@ -244,6 +247,7 @@ struct PreciousMetals {
 
     private init(histories: [City: [History]], range: MetalPeriod, today: String) {
         var ticks = Set<Tick>()
+        var fetchTimes = [Date]()
         let markets = City.allCases.map { city in
             let lines = histories[city] ?? []
             let latest = lines.compactMap { $0.quotes.last?.tick }.max { $0.seconds < $1.seconds }
@@ -255,12 +259,14 @@ struct PreciousMetals {
                 } else {
                     quotes = line.quotes
                 }
+                if !quotes.isEmpty, let time = line.fetchedAt { fetchTimes.append(time) }
                 ticks.formUnion(quotes.map(\.tick))
                 return Series(metal: line.metal, source: line.source, quotes: quotes)
             }
             return Market(city: city, latest: latest, series: series, axis: Axis(series))
         }
         self.markets = markets
+        fetchedAt = fetchTimes.max()
         timeline = ticks.sorted { $0.seconds < $1.seconds }
         showsPreviousSession = range == .day && !markets.contains { $0.latest?.day == today }
     }

@@ -446,6 +446,26 @@ final class NavigationTests: XCTestCase {
         waitUntilHittable(app.buttons["使用邮箱登录"])
         app.terminate()
     }
+    func testMarketHeaderAlignmentAndBeijingUpdateTimes() {
+        let app = XCUIApplication()
+        app.launchEnvironment["INFOHUB_UI_TEST_RSS"] = "success"
+        app.launchEnvironment["INFOHUB_UI_TEST_MARKET_OVERVIEW"] = "1"
+        app.launchEnvironment["INFOHUB_TEST_FAKE_CREDENTIALS"] = "1"
+        app.launchArguments = ["-native.selectedChannel", "preciousMetals", "-native.syncEnabled", "NO",
+                               "-native.readingSize", "system"]
+        app.launch()
+        let metals = app.descendants(matching: .any)["metals-header"].firstMatch
+        waitUntilHittable(app.buttons["metals-ratios"])
+        XCTAssertTrue(metals.label.contains("12/14 15:31 更新"))
+        let frame = metals.frame
+        app.buttons["tab-polymarket"].tap()
+        let predictions = app.buttons["polymarket-home"].firstMatch
+        waitUntilHittable(predictions)
+        XCTAssertTrue(predictions.label.contains("12/14 15:30 更新"))
+        XCTAssertEqual(frame.minY, predictions.frame.minY, accuracy: 1)
+        XCTAssertEqual(frame.minX, predictions.frame.minX, accuracy: 1)
+    }
+
     func testMetalsRangesInspectionAndPaging() {
         let app = XCUIApplication()
         app.launchEnvironment["INFOHUB_UI_TEST_RSS"] = "success"

@@ -42,7 +42,7 @@ struct PolymarketContent: View {
                     more
                 }
             }
-            .padding(.horizontal, width < 375 ? 14 : 18)
+            .padding(.horizontal, 18)
             .task(id: active ? feed.category : nil) {
                 if active && !feed.loaded && feed.failure == nil { await feed.refresh() }
             }
@@ -52,26 +52,17 @@ struct PolymarketContent: View {
     private func header(_ colors: MarketColors) -> some View {
         VStack(alignment: .leading, spacing: density.spacing(12)) {
             NavigationLink(value: Self.source) {
-                VStack(alignment: .leading, spacing: 5) {
-                    HStack(spacing: 8) {
-                        Capsule().fill(colors.blue).frame(width: 3, height: 19 * store.readingScale)
-                        Text(Self.source.title).channelText(21, family: "Georgia-Bold")
-                            .lineLimit(1).minimumScaleFactor(0.75).accessibilityAddTraits(.isHeader)
-                        Spacer(minLength: 0)
-                        if let date = feed.fetchedAt {
-                            Text("同步于 \(Self.syncTime.string(from: date))")
-                                .channelText(11).foregroundStyle(colors.muted).fixedSize()
-                        }
-                    }
-                    Text("查看热门事件的隐含概率与 24 小时成交量")
-                        .channelText(11.5).foregroundStyle(colors.muted).padding(.leading, 11)
+                MarketChannelHeader(title: Self.source.title, subtitle: "查看热门事件的隐含概率与 24 小时成交量",
+                                    fetchedAt: feed.fetchedAt, accent: colors.blue, muted: colors.muted,
+                                    centersUpdateTime: true) {
+                    EmptyView()
                 }
                 .foregroundStyle(colors.ink)
                 .background(alignment: .trailing) {
                     Image("channel-polymarket").resizable().scaledToFit().frame(width: 42, height: 42)
                         .opacity(0.075).accessibilityHidden(true)
                 }
-                .frame(minHeight: 44).contentShape(Rectangle())
+                .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .accessibilityIdentifier("polymarket-home")
@@ -94,17 +85,9 @@ struct PolymarketContent: View {
                 }
             }
         }
-        .padding(.top, density.spacing(12))
+        .padding(.top, density.spacing(8))
         .padding(.bottom, density.spacing(6))
     }
-
-    private static let syncTime: DateFormatter = {
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "zh_CN")
-        formatter.timeZone = TimeZone(identifier: "Asia/Shanghai")
-        formatter.dateFormat = "HH:mm"
-        return formatter
-    }()
 
     private var more: some View {
         Button {

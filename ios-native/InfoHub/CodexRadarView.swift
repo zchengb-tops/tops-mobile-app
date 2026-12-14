@@ -79,9 +79,8 @@ struct CodexRadarContent: View {
         NavigationLink(value: Self.source) {
             HStack(spacing: 10) {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(Self.source.title).channelText(20, weight: .semibold)
+                    Text(Self.source.title).channelHeading()
                         .lineLimit(1).minimumScaleFactor(0.75)
-                        .accessibilityAddTraits(.isHeader)
                     ViewThatFits(in: .horizontal) {
                         HStack(spacing: 12) { subtitle }
                         VStack(alignment: .leading, spacing: 2) { subtitle }

@@ -250,7 +250,7 @@ private actor RSSUITestAPI {
             """#
         case "polymarket/api/events":
             response = #"""
-            {"events":[
+            {"fetchedAt":"2026-12-14T07:30:00Z","events":[
               {"slug":"first","title":"测试事件一","volume24hUsd":0,"outcomes":[{"label":"Yes","probability":0.0005},{"label":"No","probability":0.9995}]},
               {"slug":"second","title":"测试事件二","outcomes":[{"label":"第二个选项","probability":0.76}]},
               {"slug":"third","title":"测试事件三","outcomes":[{"label":"Yes","probability":0.52}]},
@@ -271,10 +271,10 @@ private actor RSSUITestAPI {
         case "news/precious-metals", "news/precious-metals/history":
             response = #"""
             {
-              "goldUsdOz":{"prices":{"2025-12-13":2300,"2026-07-01":3000,"2026-12-01":3100,"2026-12-11":3200}},
+              "goldUsdOz":{"fetchedAt":"2026-12-14T07:29:01Z","prices":{"2025-12-13":2300,"2026-07-01":3000,"2026-12-01":3100,"2026-12-11":3200}},
               "silverUsdOz":{"prices":{"2026-12-01":31,"2026-12-11":40}},
               "goldCnyGram":{"prices":{"2026-12-01":700,"2026-12-10":800}},
-              "silverCnyGram":{"prices":{"2026-12-01":8,"2026-12-10":10}}
+              "silverCnyGram":{"fetchedAt":"2026-12-14T07:31:02Z","prices":{"2026-12-01":8,"2026-12-10":10}}
             }
             """#
         case "news/precious-metals/intraday":
