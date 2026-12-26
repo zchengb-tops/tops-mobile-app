@@ -223,7 +223,16 @@ private actor RSSUITestAPI {
     private var newsAttempts = 0
     private var resourceAttempts = 0
     private var recommendationAttempts = 0
+    private var failedMarketOnce = false
     func request(_ path: String, scenario: String) async throws -> JSON {
+        let marketResponse = ProcessInfo.processInfo.environment["INFOHUB_UI_TEST_MARKET_RESPONSE"]
+        if marketResponse == "slow", path == MetalPeriod.month.path || path == "polymarket/api/events" {
+            try await Task.sleep(for: .seconds(3))
+        }
+        if marketResponse == "retry", path == "polymarket/api/events", !failedMarketOnce {
+            failedMarketOnce = true
+            throw URLError(.notConnectedToInternet)
+        }
         let response: String
         switch path {
         case "normal-news" where scenario == "channel-error":

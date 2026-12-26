@@ -113,7 +113,7 @@ struct Polymarket {
 }
 
 @MainActor @Observable final class PolymarketFeed {
-    enum Failure { case refresh, more }
+    enum Request { case refresh, more }
 
     private let api: API
     private let defaults: UserDefaults
@@ -122,8 +122,9 @@ struct Polymarket {
     private(set) var events: [Polymarket.Event] = []
     private(set) var fetchedAt: Date?
     private(set) var nextCursor: String?
-    private(set) var loading = false
-    private(set) var failure: Failure?
+    private(set) var loading: Request?
+    private(set) var failure: Request?
+    private(set) var hasLoadedCategory = false
     private(set) var loaded = false
     private var seenEvents: Set<String> = []
     private var seenCursors: Set<String> = []
@@ -144,29 +145,30 @@ struct Polymarket {
         events = []
         fetchedAt = nil
         nextCursor = nil
-        loading = false
+        loading = nil
         loaded = false
         failure = nil
     }
 
     // Stop automatic paging if successive pages contain only duplicates or closed events.
-    var automaticCursor: String? { failure != nil || emptyPages >= 3 ? nil : nextCursor }
+    var automaticCursor: String? { loading == .refresh || failure != nil || emptyPages >= 3 ? nil : nextCursor }
 
     func refresh() async {
         await fetch(cursor: nil)
     }
 
     func loadMore() async {
-        guard let nextCursor, !loading else { return }
+        guard let nextCursor, loading == nil else { return }
         await fetch(cursor: nextCursor)
     }
 
     private func fetch(cursor: String?) async {
         requestID += 1
         let id = requestID
-        loading = true
+        let request: Request = cursor == nil ? .refresh : .more
+        loading = request
         failure = nil
-        defer { if id == requestID { loading = false } }
+        defer { if id == requestID { loading = nil } }
         do {
             let page = try await api.polymarketPage(category: category, cursor: cursor)
             guard id == requestID, !Task.isCancelled else { return }
@@ -187,9 +189,10 @@ struct Polymarket {
             emptyPages = newEvents.isEmpty ? emptyPages + 1 : 0
             nextCursor = page.nextCursor
             loaded = true
+            hasLoadedCategory = true
         } catch {
             guard id == requestID, !Task.isCancelled else { return }
-            failure = cursor == nil ? .refresh : .more
+            failure = request
         }
     }
 }

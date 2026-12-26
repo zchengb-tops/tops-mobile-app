@@ -25,17 +25,19 @@ struct PreciousMetalsView: View {
     }
 
     var body: some View {
-        Group {
-            if feed.snapshot == nil && feed.failed {
+        VStack(spacing: 0) {
+            if feed.hasLoadedPeriod {
+                MetalPageLayout(height: availableHeight) { content }.padding(.horizontal, 18)
+            } else if feed.failed {
                 ChannelErrorPage(height: errorHeight) { await feed.refresh(using: store.api) }
             } else {
-                MetalPageLayout(height: availableHeight) { content }.padding(.horizontal, 18)
+                ChannelLoadingView()
             }
         }
             .monospacedDigit()
             .task(id: activePeriod) {
                 guard let activePeriod else { cursor = nil; return }
-                if feed.snapshot == nil || activePeriod == .day { await feed.refresh(using: store.api) }
+                if (feed.snapshot == nil && !feed.failed) || activePeriod == .day { await feed.refresh(using: store.api) }
                 while activePeriod == .day && !Task.isCancelled {
                     do { try await Task.sleep(for: .seconds(60)) } catch { return }
                     await feed.refresh(using: store.api)
@@ -51,8 +53,10 @@ struct PreciousMetalsView: View {
                 ForEach(snapshot.markets, id: \.city) { market in
                     marketSection(market, snapshot: snapshot)
                 }
+            } else if feed.failed {
+                ChannelRetryButton(notice: "报价加载失败") { await feed.refresh(using: store.api) }
             } else {
-                ProgressView().frame(maxWidth: .infinity, minHeight: 200)
+                ChannelLoadingView()
             }
         }
     }

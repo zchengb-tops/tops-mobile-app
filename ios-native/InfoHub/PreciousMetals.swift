@@ -281,6 +281,7 @@ struct PreciousMetals {
     private var cache = [MetalPeriod: PreciousMetals]()
     private var requestID = 0
     private(set) var failed = false
+    var hasLoadedPeriod: Bool { !cache.isEmpty }
     var snapshot: PreciousMetals? { cache[period] }
 
     func refresh(using api: API) async {

@@ -16,15 +16,21 @@ struct PolymarketContent: View {
 
     var body: some View {
         let colors = MarketColors(scheme: scheme)
-        if feed.failure == .refresh && feed.events.isEmpty {
-            ChannelErrorPage(height: errorHeight) { await feed.refresh() }
-        } else {
-            LazyVStack(alignment: .leading, spacing: 0) {
+        LazyVStack(alignment: .leading, spacing: 0) {
+            if !feed.hasLoadedCategory {
+                if feed.failure == .refresh {
+                    ChannelErrorPage(height: errorHeight) { await feed.refresh() }
+                } else {
+                    ChannelLoadingView()
+                }
+            } else {
                 header(colors)
                 if feed.failure == .refresh {
-                    ChannelRetryButton(notice: "刷新失败，显示上次内容") { await feed.refresh() }
+                    ChannelRetryButton(notice: feed.events.isEmpty ? "加载失败" : "刷新失败，显示上次内容") {
+                        await feed.refresh()
+                    }
                 } else if !feed.loaded {
-                    ProgressView().frame(maxWidth: .infinity, minHeight: 180)
+                    ChannelLoadingView()
                 } else if feed.events.isEmpty && feed.nextCursor == nil {
                     Text(feed.category == .all ? "暂无开放的预测事件" : "当前分类暂无热门事件")
                         .channelText(14).foregroundStyle(colors.muted)
@@ -38,14 +44,14 @@ struct PolymarketContent: View {
                             }
                         }
                 }
-                if feed.nextCursor != nil && feed.failure != .refresh {
+                if feed.nextCursor != nil && feed.failure != .refresh && feed.loading != .refresh {
                     more
                 }
             }
-            .padding(.horizontal, 18)
-            .task(id: active ? feed.category : nil) {
-                if active && !feed.loaded && feed.failure == nil { await feed.refresh() }
-            }
+        }
+        .padding(.horizontal, feed.hasLoadedCategory ? 18 : 0)
+        .task(id: active ? feed.category : nil) {
+            if active && !feed.loaded && feed.failure == nil { await feed.refresh() }
         }
     }
 
@@ -94,7 +100,7 @@ struct PolymarketContent: View {
             Task { await feed.loadMore() }
         } label: {
             Group {
-                if feed.loading {
+                if feed.loading == .more {
                     ProgressView()
                 } else {
                     Label(feed.failure == .more ? "加载失败，点击重试" : "加载更多",
@@ -105,7 +111,7 @@ struct PolymarketContent: View {
             .frame(maxWidth: .infinity, minHeight: 48).contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .disabled(feed.loading)
+        .disabled(feed.loading != nil)
         .accessibilityIdentifier("polymarket-more")
         .task(id: active ? feed.automaticCursor : nil) {
             if active && feed.automaticCursor != nil { await feed.loadMore() }

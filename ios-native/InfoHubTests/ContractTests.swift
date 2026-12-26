@@ -428,6 +428,21 @@ final class ContractTests: XCTestCase {
         ProfileFixtureProtocol.handler = { _ in XCTFail("Hidden and cached previews should skip requests"); return (500, "", 0) }
         await markets.load([Polymarket.code], using: api)
         await markets.load([], using: api, refresh: true)
+        XCTAssertFalse(markets.failedWithoutPreview(PreciousMetals.code))
+
+        let fresh = OverviewMarkets()
+        ProfileFixtureProtocol.handler = { _ in (503, "", 0) }
+        await fresh.load(sources, using: api)
+        XCTAssertTrue(fresh.failedWithoutPreview(PreciousMetals.code))
+        XCTAssertTrue(fresh.failedWithoutPreview(Polymarket.code))
+        ProfileFixtureProtocol.handler = { request in
+            XCTAssertEqual(request.url?.path, "/polymarket/api/events")
+            return (200, #"{"events":[]}"#, 0)
+        }
+        await fresh.load([Polymarket.code], using: api, refresh: true)
+        XCTAssertFalse(fresh.failedWithoutPreview(Polymarket.code))
+        XCTAssertTrue(fresh.failedWithoutPreview(PreciousMetals.code))
+        XCTAssertEqual(fresh.events?.count, 0)
     }
 
     @MainActor func testOverviewSyncPreservesBothCopiesAndSeparatesAccounts() async throws {
@@ -1502,7 +1517,12 @@ final class ContractTests: XCTestCase {
         }
         let pending = Task { await feed.refresh() }
         await fulfillment(of: [started], timeout: 2)
+        XCTAssertEqual(feed.loading, .refresh)
+        XCTAssertNil(feed.automaticCursor)
         feed.select(.tech)
+        XCTAssertNil(feed.loading)
+        XCTAssertTrue(feed.hasLoadedCategory)
+        XCTAssertFalse(feed.loaded)
         XCTAssertTrue(feed.events.isEmpty)
         await feed.refresh()
         await pending.value

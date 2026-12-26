@@ -289,6 +289,14 @@ struct ChannelPager: View {
     }
 }
 
+struct ChannelLoadingView: View {
+    var body: some View {
+        ProgressView("正在汇集最新资讯…")
+            .frame(maxWidth: .infinity, minHeight: 300)
+            .accessibilityIdentifier("channel-loading")
+    }
+}
+
 struct ChannelFeed: View, Equatable {
     let channel: Channel
     nonisolated static func == (lhs: Self, rhs: Self) -> Bool { lhs.channel == rhs.channel }
@@ -463,7 +471,7 @@ struct ChannelFeed: View, Equatable {
             let feedItems = store.items(for: channel)
             let items = channel.code == "arena" ? feedItems.filter { $0.properties["section"].text == arenaSection } : feedItems
             if items.isEmpty {
-                if store.loading { ProgressView("正在汇集最新资讯…").frame(maxWidth: .infinity, minHeight: 300) }
+                if store.loading { ChannelLoadingView() }
                 else { ContentUnavailableView("暂无资讯", systemImage: "newspaper", description: Text("下拉刷新，或选择其他频道")) }
             } else if channel.code == "stock" {
                 VStack(spacing: 0) {

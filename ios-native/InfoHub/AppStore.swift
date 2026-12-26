@@ -491,6 +491,11 @@ enum FeedDensity: String, CaseIterable, Identifiable {
     private(set) var failures = Set<String>()
     private var requests = [String: UUID]()
 
+    func failedWithoutPreview(_ code: String) -> Bool {
+        guard failures.contains(code) else { return false }
+        return (code == PreciousMetals.code && quotes == nil) || (code == Polymarket.code && events == nil)
+    }
+
     func load(_ sources: Set<String>, using api: API, refresh: Bool = false) async {
         guard !sources.isEmpty else { return }
         await withTaskGroup(of: Void.self) { group in

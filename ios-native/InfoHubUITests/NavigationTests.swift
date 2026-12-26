@@ -1939,6 +1939,60 @@ final class NavigationTests: XCTestCase {
             app.terminate()
         }
     }
+    func testMarketTabsShareFirstLoadAndKeepCategoryControls() {
+        let app = XCUIApplication()
+        app.launchEnvironment["INFOHUB_UI_TEST_RSS"] = "success"
+        app.launchEnvironment["INFOHUB_UI_TEST_MARKET_OVERVIEW"] = "1"
+        app.launchEnvironment["INFOHUB_UI_TEST_MARKET_RESPONSE"] = "slow"
+        app.launchEnvironment["INFOHUB_TEST_FAKE_CREDENTIALS"] = "1"
+        app.launchArguments = ["-native.selectedChannel", "preciousMetals", "-native.syncEnabled", "NO",
+                               "-native.polymarket.category", "all"]
+        app.launch()
+        let metals = app.scrollViews["feed-preciousMetals"]
+        let loading = metals.descendants(matching: .any)["channel-loading"].firstMatch
+        XCTAssertTrue(loading.waitForExistence(timeout: 5))
+        let center = loading.frame.midY
+        XCTAssertFalse(metals.buttons["metals-1M"].exists)
+        waitUntilHittable(metals.buttons["metals-ratios"])
+        XCTAssertFalse(loading.exists)
+        app.buttons["tab-polymarket"].tap()
+        let predictions = app.scrollViews["feed-polymarket"]
+        let pending = predictions.descendants(matching: .any)["channel-loading"].firstMatch
+        XCTAssertTrue(pending.waitForExistence(timeout: 5))
+        XCTAssertEqual(pending.frame.midY, center, accuracy: 1)
+        XCTAssertFalse(predictions.buttons["polymarket-home"].exists)
+        waitUntilHittable(predictions.buttons["polymarket-tech"])
+        predictions.buttons["polymarket-tech"].tap()
+        XCTAssertTrue(pending.waitForExistence(timeout: 5))
+        XCTAssertTrue(predictions.buttons["polymarket-all"].isHittable)
+        XCTAssertTrue(pending.waitForNonExistence(timeout: 6))
+    }
+
+    func testOverviewMarketRetryKeepsOtherBoard() {
+        let app = XCUIApplication()
+        app.launchEnvironment["INFOHUB_UI_TEST_RSS"] = "success"
+        app.launchEnvironment["INFOHUB_UI_TEST_MARKET_OVERVIEW"] = "1"
+        app.launchEnvironment["INFOHUB_UI_TEST_MARKET_RESPONSE"] = "retry"
+        app.launchEnvironment["INFOHUB_TEST_FAKE_CREDENTIALS"] = "1"
+        app.launchArguments = ["-native.selectedChannel", "featured", "-native.syncEnabled", "NO",
+                               "-native.overview.owner", "fixture-\(UUID().uuidString)"]
+        app.launch()
+        let feed = app.scrollViews["feed-featured"]
+        let gold = feed.buttons["featured-metal-shanghai-gold"]
+        waitUntilHittable(gold)
+        let retry = feed.buttons["featured-retry-polymarket"]
+        waitUntilHittable(retry)
+        XCTAssertTrue(feed.buttons["featured-open-polymarket"].exists)
+        XCTAssertFalse(feed.buttons["featured-polymarket-first"].exists)
+        capture(app, "Overview-predictions-retry")
+        let quote = gold.label
+        retry.tap()
+        waitUntilHittable(feed.buttons["featured-polymarket-first"])
+        XCTAssertEqual(gold.label, quote)
+        XCTAssertFalse(retry.exists)
+        capture(app, "Overview-predictions-recovered")
+    }
+
     func testOverviewMarketBoardsAndSettings() {
         let app = XCUIApplication()
         app.launchEnvironment["INFOHUB_UI_TEST_RSS"] = "success"

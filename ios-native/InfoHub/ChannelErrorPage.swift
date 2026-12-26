@@ -48,6 +48,7 @@ struct ChannelErrorPage: View {
 
 struct ChannelRetryButton: View {
     var notice: String? = nil
+    var identifier = "channel-retry"
     let retry: () async -> Void
     @State private var retrying = false
 
@@ -70,6 +71,6 @@ struct ChannelRetryButton: View {
             }
             .channelText(14).frame(minHeight: 44).contentShape(Rectangle())
         }
-        .buttonStyle(.plain).disabled(retrying).accessibilityIdentifier("channel-retry")
+        .buttonStyle(.plain).disabled(retrying).accessibilityIdentifier(identifier)
     }
 }

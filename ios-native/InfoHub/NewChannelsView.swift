@@ -308,13 +308,7 @@ struct FeaturedContent: View {
                 return feeds.isEmpty ? nil : Group(id: section, subscriptions: feeds)
             }
             let channels = sources.filter { channel in
-                let markets = store.overviewMarkets
-                if channel.code == PreciousMetals.code {
-                    return markets.quotes != nil || !markets.failures.contains(channel.code)
-                }
-                if channel.code == Polymarket.code {
-                    return markets.events != nil || !markets.failures.contains(channel.code)
-                }
+                if channel.code == PreciousMetals.code || channel.code == Polymarket.code { return true }
                 if channel.code == CodexRadar.code { return store.codexRadar != nil }
                 if channel.code == "artificialAnalysis" { return store.analysis.intelligence != nil }
                 return !items(for: channel).isEmpty
@@ -333,17 +327,17 @@ struct FeaturedContent: View {
 
     @ViewBuilder private var sections: some View {
         let groups = visibleGroups
+        let onlyFailedMarkets = !groups.isEmpty && groups.allSatisfy { group in
+            group.subscriptions.isEmpty && group.channels.allSatisfy { store.overviewMarkets.failedWithoutPreview($0.code) }
+        }
         let failed = store.catalogFailed || settings.order.contains { section in
             settings.visibleChannels(in: section, catalog: store.channels).contains { channel in
-                if !channel.isRSS {
-                    if channel.code == "github" { return store.failedGithubPeriods.contains(.daily) }
-                    if store.overviewMarkets.failures.contains(channel.code) { return true }
-                }
+                if !channel.isRSS && channel.code == "github" { return store.failedGithubPeriods.contains(.daily) }
                 return store.hasFeedError(channel)
             }
         }
-        if groups.isEmpty {
-            if failed {
+        if groups.isEmpty || onlyFailedMarkets {
+            if failed || onlyFailedMarkets {
                 ChannelErrorPage(height: errorHeight) {
                     await store.refreshOverview(settings: settings)
                 }
@@ -430,6 +424,13 @@ struct FeaturedContent: View {
     }
     @ViewBuilder private func marketPreview(_ code: String) -> some View {
         let markets = store.overviewMarkets
+        let failed = markets.failures.contains(code)
+        if failed {
+            ChannelRetryButton(notice: markets.failedWithoutPreview(code) ? "加载失败" : "刷新失败，显示上次内容",
+                               identifier: "featured-retry-\(code)") {
+                await markets.load([code], using: store.api, refresh: true)
+            }
+        }
         if code == PreciousMetals.code, let quotes = markets.quotes {
             MetalQuoteSummary(quotes: quotes)
         } else if code == Polymarket.code, let events = markets.events {
@@ -438,7 +439,7 @@ struct FeaturedContent: View {
             } else {
                 PolymarketSummary(events: events)
             }
-        } else {
+        } else if !failed {
             ProgressView().frame(maxWidth: .infinity, minHeight: 64)
         }
     }
