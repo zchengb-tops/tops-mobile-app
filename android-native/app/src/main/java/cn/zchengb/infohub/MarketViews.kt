@@ -81,59 +81,166 @@ private fun MarketTitle(title: String, desc: String, time: String, metals: Boole
     }
 }
 
-fun LazyListScope.predictionRows(
-    hub: Hub,
-    list: LazyListState,
-    scope: CoroutineScope,
-    reload: () -> Unit,
-) {
-    val poly = hub.predictions
-    item {
-        Box(contentAlignment = Alignment.CenterEnd) {
-            MarketTitle("Prediction Markets", "查看热门事件的隐含概率与 24 小时成交量", poly.time)
-            Asset("channel-polymarket", Modifier.size(40.dp).alpha(.06f))
-            if (poly.time.isNotEmpty()) Label("${poly.time} 更新", 11, secondary)
-        }
-        FlowRow(
-            Modifier.fillMaxWidth().padding(vertical = 7.dp),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            categories.forEach { (key, title) ->
-                val current = poly.category == key
-                val fill by animateColorAsState(if (current) blue else faint, label = "Category")
-                Label(
-                    title,
-                    12,
-                    if (current) Color.White else ink,
-                    Modifier.clip(CircleShape)
-                        .background(fill)
-                        .clickable {
-                            poly.select(key)
-                            hub.save("category", key)
-                            scope.launch { list.scrollToItem(0) }
-                        }
-                        .padding(horizontal = 12.dp, vertical = 7.dp),
-                    FontWeight.Medium,
-                )
-            }
+@Composable
+fun PredictionHeader(poly: Predictions, select: (String) -> Unit) {
+    Box(contentAlignment = Alignment.CenterEnd) {
+        MarketTitle("Prediction Markets", "查看热门事件的隐含概率与 24 小时成交量", poly.time)
+        Asset("channel-polymarket", Modifier.size(40.dp).alpha(.06f))
+        if (poly.time.isNotEmpty()) Label("${poly.time} 更新", 11, secondary)
+    }
+    FlowRow(
+        Modifier.fillMaxWidth().padding(vertical = 7.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        categories.forEach { (key, title) ->
+            val current = poly.category == key
+            val fill by animateColorAsState(if (current) blue else faint, label = "Category")
+            Label(
+                title,
+                12,
+                if (current) Color.White else ink,
+                Modifier.clip(CircleShape)
+                    .background(fill)
+                    .clickable { select(key) }
+                    .padding(horizontal = 12.dp, vertical = 7.dp),
+                FontWeight.Medium,
+            )
         }
     }
-    items(poly.events, key = { it.text("slug") }) { EventRow(it) }
+}
+
+fun LazyListScope.predictionRows(poly: Predictions, scope: CoroutineScope, active: Boolean) {
+    val events = poly.events.orEmpty()
+    items(events, key = { it.text("slug") }) { EventRow(it) }
     item {
+        val cursor = poly.cursor
+        val retryMore = poly.failed == Predictions.Page.MORE || poly.emptyPages >= 3
+        // Showing the spinner must not remove the effect that owns the request.
+        val autoLoad =
+            active &&
+                cursor != null &&
+                !retryMore &&
+                poly.failed == null &&
+                poly.loading != Predictions.Page.FIRST
+        LaunchedEffect(poly.category, cursor, autoLoad) {
+            if (autoLoad) poly.fetch(Predictions.Page.MORE)
+        }
         when {
-            poly.loading -> Busy()
-            poly.failed && poly.events.isEmpty() -> Failed(reload)
-            poly.failed || poly.emptyPages >= 3 && poly.cursor != null ->
-                TextButton({ scope.launch { poly.fetch(poly.cursor != null) } }) { Text("重新加载") }
-            poly.cursor != null -> LaunchedEffect(poly.cursor) { poly.fetch(true) }
-            poly.events.isEmpty() -> EmptyFeed()
+            poly.loading == Predictions.Page.MORE -> Busy(56.dp)
+            cursor == null && events.isEmpty() -> EmptyFeed()
+            cursor != null &&
+                retryMore &&
+                poly.failed != Predictions.Page.FIRST &&
+                poly.loading == null ->
+                TextButton({ scope.launch { poly.fetch(Predictions.Page.MORE) } }) { Text("重新加载") }
+        }
+    }
+}
+
+private val Json.outcomeName
+    get() =
+        when (val key = text("label")) {
+            "Yes" -> "是"
+            "No" -> "否"
+            else -> key
+        }
+
+private fun probabilityLabel(value: Double) = (value * 100).f(2).trimEnd('0').trimEnd('.') + "%"
+
+@Composable
+fun MarketSummary(hub: Hub, code: String, retry: () -> Unit) {
+    val metals = code == "preciousMetals"
+    val failed = hub.failures[if (metals) "metals:1D" else "overviewMarkets"] == true
+    val quotes = hub.metals["1D"]
+    val events = hub.overviewEvents
+    when {
+        metals && quotes != null -> {
+            if (failed) Retry(retry)
+            quotes.markets.forEach { market ->
+                Row(Modifier.fillMaxWidth().padding(vertical = 7.dp), Arrangement.spacedBy(16.dp)) {
+                    market.lines.forEach { line -> MetalQuote(market, line, Modifier.weight(1f)) }
+                }
+            }
+        }
+        !metals && events != null -> {
+            if (failed) Retry(retry)
+            if (events.isEmpty())
+                Label("暂无开放的预测事件", 13, secondary, Modifier.padding(vertical = 10.dp))
+            else events.forEach { EventSummary(it) }
+        }
+        failed -> TextButton(onClick = retry) { Label("加载失败，点击重试", 13, orange) }
+        else -> Busy(64.dp)
+    }
+}
+
+@Composable
+private fun MetalQuote(market: Exchange, line: Line, modifier: Modifier) {
+    val hub = LocalHub.current
+    val quote = line.quotes.lastOrNull()
+    if (quote == null) {
+        Spacer(modifier)
+        return
+    }
+    Column(
+        modifier.clickable(enabled = line.source != null) { hub.open(line.source) },
+        Arrangement.spacedBy(4.dp),
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
+        ) {
+            Box(Modifier.size(7.dp).background(if (line.gold) gold else silver, CircleShape))
+            Label(market.name + if (line.gold) "黄金" else "白银", 13, weight = FontWeight.Medium)
+            Label("/ " + market.unit, 11, secondary)
+        }
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            Label(
+                market.currency + line.price(quote.price),
+                17,
+                modifier = Modifier.alignByBaseline(),
+                weight = FontWeight.SemiBold,
+            )
+            Change(line.change(quote.price), Modifier.alignByBaseline())
+        }
+        Label(quote.stamp.replace("T", " ") + if (market.domestic) " 延时" else "", 11, secondary)
+    }
+}
+
+@Composable
+private fun EventSummary(event: Json) {
+    val hub = LocalHub.current
+    val leader = event.outcomes.maxByOrNull { it.getDouble("probability") } ?: return
+    val amount = volume(event)
+    Row(
+        Modifier.fillMaxWidth()
+            .clickable { hub.open(polyHome + "event/" + event.text("slug")) }
+            .padding(vertical = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        event.polyIcon?.let { Artwork(it, Modifier.size(30.dp), 7) }
+        Column(Modifier.weight(1f), Arrangement.spacedBy(4.dp)) {
+            Label(event.title, 15, weight = FontWeight.Medium, lines = 2)
+            Label(leader.outcomeName, 12, secondary, lines = 1)
+        }
+        Column(
+            horizontalAlignment = Alignment.End,
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Label(
+                probabilityLabel(leader.getDouble("probability")),
+                16,
+                blue,
+                weight = FontWeight.SemiBold,
+            )
+            if (amount.isNotEmpty()) Label("24h $amount", 11, secondary)
         }
     }
 }
 
 @Composable
-fun EventRow(event: Json, preview: Boolean = false) {
+private fun EventRow(event: Json) {
     val hub = LocalHub.current
     val outcomes = event.outcomes
     val leader = outcomes.maxByOrNull { it.getDouble("probability") }
@@ -154,18 +261,18 @@ fun EventRow(event: Json, preview: Boolean = false) {
             )
             Label(volume(event), 12, secondary)
         }
-        (if (preview) listOfNotNull(leader) else outcomes).forEach { outcome ->
+        outcomes.forEach { outcome ->
             val pct = outcome.getDouble("probability")
             val top = outcome == leader
-            val name =
-                when (val key = outcome.text("label")) {
-                    "Yes" -> "是"
-                    "No" -> "否"
-                    else -> key
-                }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 outcome.polyIcon?.let { Artwork(it, Modifier.padding(end = 6.dp).size(18.dp), 9) }
-                Label(name, 13, if (top) ink else secondary, Modifier.weight(1f), lines = 1)
+                Label(
+                    outcome.outcomeName,
+                    13,
+                    if (top) ink else secondary,
+                    Modifier.weight(1f),
+                    lines = 1,
+                )
                 Label(volume(outcome), 11, secondary, Modifier.padding(end = 8.dp))
                 Box(Modifier.width(68.dp).height(4.dp).background(faint, CircleShape)) {
                     Box(
@@ -174,9 +281,8 @@ fun EventRow(event: Json, preview: Boolean = false) {
                             .background(blue.copy(if (top) 1f else .4f), CircleShape)
                     )
                 }
-                val number = (pct * 100).f(2).trimEnd('0').trimEnd('.')
                 Label(
-                    "$number%",
+                    probabilityLabel(pct),
                     13,
                     if (top) blue else secondary,
                     Modifier.width(62.dp),
@@ -190,10 +296,27 @@ fun EventRow(event: Json, preview: Boolean = false) {
 }
 
 @Composable
-fun MetalsPage(period: String, room: Dp, retry: () -> Unit, select: (String) -> Unit) {
+fun MetalsHeader(period: String, snapshot: Metals?, select: (String) -> Unit) {
+    val description =
+        when {
+            snapshot?.previous == true -> "今日暂无报价，显示最近行情 · 北京时间"
+            period == "1D" -> "分时走势 · 北京时间"
+            else -> "观察国际金价与国内金价走势"
+        }
+    MarketTitle(
+        builtinNames.getValue("preciousMetals"),
+        description,
+        snapshot?.time.orEmpty(),
+        true,
+    )
+    Options(ranges, ranges.indexOf(period), Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
+        select(ranges[it])
+    }
+}
+
+@Composable
+fun MetalsPage(snapshot: Metals, room: Dp) {
     val hub = LocalHub.current
-    val snapshot = hub.metals[period]
-    val failed = hub.failures["metals:$period"] == true
     var inspected by remember(snapshot) { mutableStateOf<Long?>(null) }
     var showHelp by remember { mutableStateOf(false) }
     if (showHelp) {
@@ -204,7 +327,7 @@ fun MetalsPage(period: String, room: Dp, retry: () -> Unit, select: (String) -> 
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("按同一市场、同一时点的报价计算。比值为 80 时，1 克黄金与 80 克白银等值。")
                     Text(
-                        if (period == "1D") "分时涨跌幅以北京时间当日首笔报价为基准。"
+                        if (snapshot.intraday) "分时涨跌幅以北京时间当日首笔报价为基准。"
                         else "国际行情采用伦敦收盘价，国内行情采用上海午盘基准价。涨跌幅以区间内各自的首笔报价为基准。",
                         color = secondary,
                     )
@@ -213,31 +336,11 @@ fun MetalsPage(period: String, room: Dp, retry: () -> Unit, select: (String) -> 
             confirmButton = { TextButton({ showHelp = false }) { Text("好") } },
         )
     }
-    val description =
-        when {
-            snapshot?.previous == true -> "今日暂无报价，显示最近行情 · 北京时间"
-            period == "1D" -> "分时走势 · 北京时间"
-            else -> "观察国际金价与国内金价走势"
-        }
     Column {
-        MarketTitle(
-            builtinNames.getValue("preciousMetals"),
-            description,
-            snapshot?.time.orEmpty(),
-            true,
-        )
-        Options(ranges, ranges.indexOf(period), Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
-            select(ranges[it])
-        }
-        if (snapshot == null) {
-            if (failed) Failed(retry) else Busy()
-            return@Column
-        }
         fun inspection(market: Exchange) =
             inspected?.takeIf { tick ->
                 !snapshot.intraday || market.lines.any { tick in it.prices }
             }
-        if (failed) Retry(retry)
         Row(
             Modifier.fillMaxWidth().heightIn(min = 44.dp).clickable { showHelp = true },
             verticalAlignment = Alignment.CenterVertically,
@@ -323,9 +426,10 @@ fun MetalsPage(period: String, room: Dp, retry: () -> Unit, select: (String) -> 
 }
 
 @Composable
-fun Change(amount: Double) {
+fun Change(amount: Double, modifier: Modifier = Modifier) {
     Text(
         " " + (if (amount > 0) "+" else "") + amount.f(2) + "%",
+        modifier = modifier,
         color = if (amount > 0) up else if (amount < 0) down else secondary,
         fontSize = 12.sp,
         fontWeight = FontWeight.Medium,

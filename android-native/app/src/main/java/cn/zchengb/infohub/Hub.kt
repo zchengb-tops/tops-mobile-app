@@ -42,6 +42,11 @@ class Hub(application: Application, val api: Api, storage: String = "infohub") :
 
     val predictions = Predictions(api, pref("category", "all"))
     var overviewEvents by mutableStateOf<List<Json>?>(null)
+        private set
+
+    var loadingOverviewEvents by mutableStateOf(false)
+        private set
+
     val metals = mutableStateMapOf<String, Metals>()
     val fetchingMetals = mutableStateMapOf<String, Boolean>()
     var update by mutableStateOf<Json?>(null)
@@ -338,51 +343,58 @@ class Hub(application: Application, val api: Api, storage: String = "infohub") :
         account.save("rss", Json(feeds.toMap().filterKeys { it in retained }).toString())
     }
 
-    suspend fun loadMetals(period: String, force: Boolean = false) {
-        if (!force && period in metals) return
+    // A tab, the overview and its editor can all be waiting for the same public quote.
+    // Keep that request alive when one of the views leaves composition.
+    fun loadMetals(period: String, force: Boolean = false) {
+        if (!force && period in metals && failures["metals:$period"] != true) return
         val daily = period == "1D"
         val group = if (daily || period == "ALL") listOf(period) else ranges.subList(1, 4)
         if (fetchingMetals[period] == true) return
-        group.forEach { fetchingMetals[it] = true }
-        try {
-            val suffix =
-                when (period) {
-                    "1D" -> "/intraday"
-                    "ALL" -> "/history"
-                    else -> ""
-                }
-            val data = api.request("news/precious-metals$suffix") as Json
-            val snapshots =
-                withContext(Dispatchers.Default) { group.associateWith { Metals(data, it) } }
-            metals.putAll(snapshots)
-            group.forEach { failures["metals:$it"] = false }
-        } catch (error: CancellationException) {
-            throw error
-        } catch (_: Exception) {
-            group.forEach { failures["metals:$it"] = true }
-        } finally {
-            group.forEach { fetchingMetals[it] = false }
+        scope.launch {
+            group.forEach {
+                fetchingMetals[it] = true
+                failures.remove("metals:$it")
+            }
+            try {
+                val suffix =
+                    when (period) {
+                        "1D" -> "/intraday"
+                        "ALL" -> "/history"
+                        else -> ""
+                    }
+                val data = api.request("news/precious-metals$suffix") as Json
+                val snapshots =
+                    withContext(Dispatchers.Default) { group.associateWith { Metals(data, it) } }
+                metals.putAll(snapshots)
+                group.forEach { failures["metals:$it"] = false }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (_: Exception) {
+                group.forEach { failures["metals:$it"] = true }
+            } finally {
+                group.forEach { fetchingMetals[it] = false }
+            }
         }
     }
 
-    private var loadingOverview = false
-
-    suspend fun loadOverview(settings: Overview, force: Boolean = false) = coroutineScope {
+    fun loadOverview(settings: Overview, force: Boolean = false) {
         val section = "热点与市场"
-        if (section in settings.hidden) return@coroutineScope
+        if (section in settings.hidden) return
         val codes = settings.sources(section, channels).filter(settings::includes).map { it.code }
-        if ("preciousMetals" in codes) launch { loadMetals("1D", force) }
-        if ("polymarket" in codes && (force || overviewEvents == null) && !loadingOverview) {
-            loadingOverview = true
+        if ("preciousMetals" in codes) loadMetals("1D", force)
+        if ("polymarket" !in codes || loadingOverviewEvents) return
+        if (!force && overviewEvents != null && failures["overviewMarkets"] != true) return
+        scope.launch {
+            loadingOverviewEvents = true
+            failures.remove("overviewMarkets")
             try {
-                overviewEvents = api.events("all", null).marketEvents("all")
-                failures["overviewMarkets"] = false
+                overviewEvents = api.events("all", null).marketEvents("all").take(3)
             } catch (error: CancellationException) {
                 throw error
             } catch (_: Exception) {
                 failures["overviewMarkets"] = true
             } finally {
-                loadingOverview = false
+                loadingOverviewEvents = false
             }
         }
     }

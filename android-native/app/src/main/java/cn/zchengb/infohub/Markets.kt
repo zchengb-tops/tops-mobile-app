@@ -71,13 +71,19 @@ class Predictions(private val api: Api, initial: String) {
     var category by mutableStateOf(initial.takeIf { it in categories } ?: "all")
         private set
 
-    var events by mutableStateOf(emptyList<Json>())
+    enum class Page {
+        FIRST,
+        MORE,
+    }
+
+    // A successful empty page must not start a fresh request on every visit.
+    var events by mutableStateOf<List<Json>?>(null)
         private set
 
-    var loading by mutableStateOf(false)
+    var loading by mutableStateOf<Page?>(null)
         private set
 
-    var failed by mutableStateOf(false)
+    var failed by mutableStateOf<Page?>(null)
         private set
 
     var time by mutableStateOf("")
@@ -96,19 +102,21 @@ class Predictions(private val api: Api, initial: String) {
         if (value == category) return
         generation++
         category = value
-        events = emptyList()
+        events = null
         cursor = null
+        emptyPages = 0
         time = ""
-        failed = false
-        loading = false
+        failed = null
+        loading = null
     }
 
-    suspend fun fetch(more: Boolean = false) {
-        if (loading || more && cursor == null) return
+    suspend fun fetch(target: Page = Page.FIRST) {
+        val more = target == Page.MORE
+        if (loading == Page.FIRST || more && (loading != null || cursor == null)) return
         val next = if (more) cursor else null
         val request = ++generation
-        loading = true
-        failed = false
+        loading = target
+        failed = null
         try {
             val response = api.events(category, next)
             if (request != generation) return
@@ -124,19 +132,19 @@ class Predictions(private val api: Api, initial: String) {
             if (!more) {
                 seen.clear()
                 emptyPages = 0
-                events = emptyList()
                 time = dateLabel(response.text("fetchedAt"))
             } else if (next != null) seen.add(next)
-            val combined = (events + page).distinctBy { it.text("slug") }
-            emptyPages = if (combined.size == events.size) emptyPages + 1 else 0
+            val previous = if (more) events.orEmpty() else emptyList()
+            val combined = (previous + page).distinctBy { it.text("slug") }
+            emptyPages = if (combined.size == previous.size) emptyPages + 1 else 0
             events = combined
             cursor = after
         } catch (error: CancellationException) {
             throw error
         } catch (_: Exception) {
-            if (request == generation) failed = true
+            if (request == generation) failed = target
         } finally {
-            if (request == generation) loading = false
+            if (request == generation) loading = null
         }
     }
 }

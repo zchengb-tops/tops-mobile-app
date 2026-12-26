@@ -20,6 +20,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.*
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.*
@@ -205,8 +206,8 @@ fun Retry(action: () -> Unit) {
 }
 
 @Composable
-fun Busy() {
-    Box(Modifier.fillMaxWidth().height(210.dp), Alignment.Center) {
+fun Busy(height: Dp = 210.dp) {
+    Box(Modifier.fillMaxWidth().height(height), Alignment.Center) {
         CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp)
     }
 }
@@ -227,7 +228,21 @@ private fun Feed(channel: Channel, active: Boolean) {
         rememberSaveable(channel.id) {
             mutableStateOf(hub.account.local("cards.${channel.id}") == "true")
         }
-    val failed = hub.failures[channel.key] == true
+    var headerHeightPx by remember { mutableIntStateOf(0) }
+    val snapshot = if (code == "preciousMetals") hub.metals[period] else null
+    val ready =
+        when (code) {
+            "preciousMetals" -> snapshot != null
+            "polymarket" -> poly.events != null
+            "featured" -> true
+            else -> feed != null
+        }
+    val failed =
+        when (code) {
+            "preciousMetals" -> hub.failures["metals:$period"] == true
+            "polymarket" -> poly.failed == Predictions.Page.FIRST
+            else -> hub.failures[channel.key] == true
+        }
     val lifecycle = LocalLifecycleOwner.current
     LaunchedEffect(active, code, period, poly.category, settings, lifecycle) {
         if (!active) return@LaunchedEffect
@@ -241,17 +256,20 @@ private fun Feed(channel: Channel, active: Boolean) {
                         hub.loadMetals(period, true)
                     }
                 }
-                "polymarket" -> if (poly.events.isEmpty() && !poly.failed) poly.fetch()
+                "polymarket" -> if (poly.events == null && poly.failed == null) poly.fetch()
             }
         }
     }
+    // Overview preloads and the one-minute quote timer should not cover the first row.
+    var requestedRefresh by remember { mutableStateOf(false) }
     val reload: () -> Unit = {
+        if (code == "featured" || code == "preciousMetals") requestedRefresh = true
         when (code) {
-            "preciousMetals" -> hub.scope.launch { hub.loadMetals(period, true) }
+            "preciousMetals" -> hub.loadMetals(period, true)
             "polymarket" -> hub.scope.launch { poly.fetch() }
             "featured" -> {
                 hub.refresh()
-                hub.scope.launch { hub.loadOverview(settings, true) }
+                hub.loadOverview(settings, true)
             }
             "rss" -> hub.scope.launch { hub.refreshRss() }
             else -> hub.refresh()
@@ -260,8 +278,17 @@ private fun Feed(channel: Channel, active: Boolean) {
     val loading =
         when (code) {
             "preciousMetals" -> hub.fetchingMetals[period] == true
-            "polymarket" -> poly.loading && poly.events.isEmpty()
+            "polymarket" -> poly.loading == Predictions.Page.FIRST
+            "featured" ->
+                hub.refreshing || hub.loadingOverviewEvents || hub.fetchingMetals["1D"] == true
             else -> hub.refreshing
+        }
+    if (requestedRefresh && !loading) LaunchedEffect(Unit) { requestedRefresh = false }
+    val showRefresh =
+        when (code) {
+            "featured",
+            "preciousMetals" -> requestedRefresh && loading
+            else -> loading
         }
     val showTop by remember {
         derivedStateOf {
@@ -274,7 +301,7 @@ private fun Feed(channel: Channel, active: Boolean) {
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val room = maxOf(280.dp, maxHeight - footer)
         val atTop by remember { derivedStateOf { list.firstVisibleItemIndex == 0 } }
-        PullToRefreshBox(loading && atTop && feed != null, reload, Modifier.fillMaxSize()) {
+        PullToRefreshBox(showRefresh && atTop && ready, reload, Modifier.fillMaxSize()) {
             LazyColumn(
                 Modifier.fillMaxSize(),
                 state = list,
@@ -286,19 +313,43 @@ private fun Feed(channel: Channel, active: Boolean) {
                             footer + if (code in setOf("stock", "preciousMetals")) 0.dp else 16.dp,
                     ),
             ) {
-                when {
-                    code == "featured" -> overviewRows(hub, settings, reload)
-                    code == "preciousMetals" ->
-                        item { MetalsPage(period, room, reload) { period = it } }
-                    code == "polymarket" -> predictionRows(hub, list, scope, reload)
-                    feed == null ->
-                        item {
-                            Box(Modifier.fillMaxWidth().height(room), Alignment.Center) {
-                                if (!loading && failed) Failed(reload) else Busy()
+                // After the first page, keep the controls in place while changing filters.
+                if (
+                    (code == "preciousMetals" || code == "polymarket") &&
+                        (ready || headerHeightPx > 0)
+                ) {
+                    item {
+                        Column(Modifier.onSizeChanged { headerHeightPx = it.height }) {
+                            if (code == "preciousMetals") {
+                                MetalsHeader(period, snapshot) { period = it }
+                            } else {
+                                PredictionHeader(poly) { category ->
+                                    poly.select(category)
+                                    hub.save("category", category)
+                                    list.requestScrollToItem(0)
+                                }
                             }
                         }
-                    else -> {
-                        if (failed) item { Retry(reload) }
+                    }
+                }
+                if (!ready) {
+                    item {
+                        val height = room - with(density) { headerHeightPx.toDp() }
+                        Box(
+                            Modifier.fillMaxWidth().height(height.coerceAtLeast(270.dp)),
+                            Alignment.Center,
+                        ) {
+                            if (!loading && failed) Failed(reload) else Busy()
+                        }
+                    }
+                    return@LazyColumn
+                }
+                if (failed && !loading) item { Retry(reload) }
+                when {
+                    code == "featured" -> overviewRows(hub, settings, reload)
+                    snapshot != null -> item { MetalsPage(snapshot, room) }
+                    code == "polymarket" -> predictionRows(poly, scope, active)
+                    feed != null -> {
                         when (code) {
                             "artificialAnalysis" -> item { Analysis(feed) }
                             "codexRadar" -> item { Radar(feed) }

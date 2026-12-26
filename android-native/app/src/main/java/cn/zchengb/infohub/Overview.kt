@@ -52,17 +52,20 @@ fun LazyListScope.overviewRows(hub: Hub, settings: Overview, retry: () -> Unit) 
             val code = source.code
             val rows = data?.rows("items").orEmpty()
             val articles = code in listOf("36kr", "sspai", "nnGroup")
-            val key =
-                when (code) {
-                    "preciousMetals" -> "metals:1D"
-                    "polymarket" -> "overviewMarkets"
-                    else -> source.key
+            if (code == "preciousMetals" || code == "polymarket") {
+                hasContent = true
+                item(key = code) {
+                    Column {
+                        Source(source)
+                        MarketSummary(hub, code) { hub.loadOverview(settings) }
+                        Spacer(Modifier.height(12.dp))
+                    }
                 }
-            val failed = hub.failures[key] == true
+                continue
+            }
+            val failed = hub.failures[source.key] == true
             val available =
                 when (code) {
-                    "preciousMetals" -> hub.metals["1D"] != null
-                    "polymarket" -> !hub.overviewEvents.isNullOrEmpty()
                     "github",
                     "codexRadar",
                     "artificialAnalysis" -> data != null
@@ -79,46 +82,6 @@ fun LazyListScope.overviewRows(hub: Hub, settings: Overview, retry: () -> Unit) 
             if (!available) continue
             when (code) {
                 "stock" -> item { Heatmap(rows.take(12), 240.dp, true) }
-                "preciousMetals" ->
-                    item {
-                        hub.metals["1D"]?.markets?.forEach { market ->
-                            market.lines.forEach { line ->
-                                val quote = line.quotes.lastOrNull()
-                                if (quote != null)
-                                    Row(
-                                        Modifier.fillMaxWidth()
-                                            .clickable(enabled = line.source != null) {
-                                                hub.open(line.source)
-                                            }
-                                            .padding(vertical = 9.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                    ) {
-                                        Column(Modifier.weight(1f)) {
-                                            Label(
-                                                market.name +
-                                                    (if (line.gold) "黄金" else "白银") +
-                                                    " / " +
-                                                    market.unit,
-                                                14,
-                                            )
-                                            Label(
-                                                quote.stamp.replace("T", " ") +
-                                                    (if (market.domestic) " T+D 延时" else ""),
-                                                11,
-                                                secondary,
-                                            )
-                                        }
-                                        Label(
-                                            market.currency + line.price(quote.price),
-                                            15,
-                                            weight = FontWeight.SemiBold,
-                                        )
-                                        Change(line.change(quote.price))
-                                    }
-                            }
-                        }
-                    }
-                "polymarket" -> items(hub.overviewEvents.orEmpty().take(3)) { EventRow(it, true) }
                 "artificialAnalysis" -> item { Analysis(data!!, true) }
                 "codexRadar" -> item { Radar(data!!, true) }
                 "github" ->
@@ -298,7 +261,7 @@ fun OverviewEditor() {
             LazyColumn(Modifier.fillMaxHeight(.85f)) {
                 overviewRows(hub, draft) {
                     hub.refresh()
-                    hub.scope.launch { hub.loadOverview(draft, true) }
+                    hub.loadOverview(draft, true)
                 }
             }
         } else
